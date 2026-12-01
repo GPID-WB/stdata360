@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "compound-gpid-active-state-v1",
+  "updatedAt": "2026-12-01T22:44:16Z",
+  "workflow": "/cg-work",
+  "status": "completed",
+  "branch": "main",
+  "plan": ".cg-docs/plans/2026-12-01-verify-stata-python-data360.md",
+  "executionReport": ".cg-docs/work-reports/2026-12-01-verify-stata-python-data360.md",
+  "currentPhase": null,
+  "evidenceStatus": [{"id": "V1", "status": "passed"}, {"id": "V2", "status": "passed"}, {"id": "V3", "status": "passed"}],
+  "unresolvedDecisions": [],
+  "artifactRefs": [],
+  "nextCommand": "/cg-review data-risk"
+}

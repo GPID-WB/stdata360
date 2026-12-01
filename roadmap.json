@@ -5,13 +5,13 @@
       "id": "verify-that-stata-calls-python",
       "title": "Verify that Stata calls Python correctly and retrieves the expected Data360 data.",
       "objective": "Verify that Stata calls Python correctly and retrieves the expected Data360 data. Use the examples in `temp/` with the preliminary Python package while that package is still in development.",
-      "status": "in-progress",
+      "status": "done",
       "features": [
         {
           "id": "initial-focus",
           "title": "Verify that Stata calls Python correctly and retrieves the expected Data360 data.",
-          "status": "in-progress",
-          "plan": null
+          "status": "done",
+          "plan": ".cg-docs/plans/2026-12-01-verify-stata-python-data360.md"
         }
       ]
     }
