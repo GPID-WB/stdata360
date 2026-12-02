@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "name": "stdata360",
+  "objective": "Build a Stata package that lets users download World Bank Data360 data through a separate Python package. Only the Python package contacts Data360.",
+  "clickup": {
+    "workspace_id": "37469623",
+    "list_id": "901105139306",
+    "root_task_ids": ["1gar0bkp2q0"]
+  },
+  "github": {
+    "repository": "GPID-WB/stdata360",
+    "base_branch": "main",
+    "status_map": {
+      "in_progress": "in progress",
+      "review": "in review",
+      "done": "done"
+    },
+    "require_checks": true
+  }
+}
