@@ -2,38 +2,39 @@
 // for the standalone example: python set exec .venv/bin/python
 // Live + offline: do tests/verify_data360.do "<run folder>/reference.csv"
 // Use the year,population CSV and adjacent reference.json from the same Python run.
-// Reference instructions: .cg-docs/work-reports/2026-12-01-verify-stata-python-data360.md
+// See README.md for the reference command and full offline regression test.
 // Offline only: do tests/verify_data360.do offline
 // Expect a visible controlled Python error, then an offline PASS message.
 // The live check also reports the number of year/value pairs matched exactly.
 version 16
-args reference
-local first_year 2015
-tempfile failed_csv live_csv reference_dta
+args reference fixture
+tempfile failed_csv live_csv checked_csv reference_dta
 
 python query
 
 python:
-import json
 import sys
-from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
 
 from sfi import Macro
 
+sys.path.insert(0, str(Path("tests").resolve()))
+try:
+    import data360_reference as reference_check
+    if Macro.getLocal("fixture"):
+        import test_data360_reference as fixture_check
+finally:
+    sys.path.pop(0)
+
 
 def _verify_data360_retrieve(output_macro: str, *, offline: bool = False) -> None:
-    endpoint = "https://idpms-qa.worldbank.org/disseminate/sdmx"
-    agency = "WB.DEC"
-    flow_id = "DF_WDI_POPULATION"
-    key = "KEN.POP._T._T._T.PS.A"
-    first_year = Macro.getLocal("first_year")
+    global _data360_validation_code
 
     if offline:
         class FailingClient:
             def get_dataflows(self, agency: str) -> list[SimpleNamespace]:
-                return [SimpleNamespace(id=flow_id)]
+                return [SimpleNamespace(id=reference_check.FLOW)]
 
             def get_data(self, *args, **kwargs):
                 Macro.setLocal("controlled_failure", "1")
@@ -44,34 +45,28 @@ def _verify_data360_retrieve(output_macro: str, *, offline: bool = False) -> Non
 
         client = FailingClient()
     else:
-        import py_xcore
+        fixture = Macro.getLocal("fixture")
+        identity = fixture_check.FIXTURE_ENVIRONMENT if fixture else reference_check.client_identity()
+        sys.stdout.write(f"Reference environment: {identity}\n")
+        reference = reference_check.load_reference(Path(Macro.getLocal("reference")), identity)
+        if fixture:
+            client = fixture_check.fixture_client(fixture)
+        else:
+            import py_xcore
 
-        identity = {
-            "python": sys.version.split()[0],
-            "prefix": sys.prefix,
-            "client": version("py-xcore"),
-            "module": str(Path(py_xcore.__file__).resolve()),
-        }
-        sys.stdout.write(f"Python executable: {sys.executable}\nClient environment: {identity}\n")
-        identity_file = Path(Macro.getLocal("reference")).with_suffix(".json")
-        if identity != json.loads(identity_file.read_text(encoding="utf-8")):
-            raise ValueError("Stata Python and standalone reference environments differ")
-        client = py_xcore.XcoreClient(endpoint)
+            client = py_xcore.XcoreClient(reference_check.ENDPOINT)
 
     try:
-        if not any(flow.id == flow_id for flow in client.get_dataflows(agency)):
-            raise ValueError(f"{flow_id} missing from {agency} dataflows")
-        data = client.get_data(agency, flow_id, key=key, start_period=first_year).data
-    finally:
-        client.close()
-
-    dimensions = ("REF_AREA", "INDICATOR", "SEX", "AGE", "URBANIZATION", "UNIT_MEASURE", "FREQ")
-    for column, expected in zip(dimensions, key.split(".")):
-        if column in data and not data[column].fillna("").eq(expected).all():
-            raise ValueError(f"Unexpected series dimension: {column}")
-    data[["TIME_PERIOD", "OBS_VALUE"]].to_csv(
-        Macro.getLocal(output_macro), index=False, header=["year", "population"], mode="x"
-    )
+        rows = reference_check.retrieve(client)
+        if not offline:
+            reference_check.compare_rows(reference, rows)
+    except reference_check.SeriesValidationError as error:
+        if not offline and fixture:
+            _data360_validation_code = error.code
+        raise
+    if not offline:
+        reference_check.write_rows(Path(Macro.getLocal("checked_csv")), reference)
+    reference_check.write_rows(Path(Macro.getLocal(output_macro)), rows)
 end
 
 local controlled_failure 0
@@ -93,10 +88,9 @@ if `"`reference'"' == "" {
 }
 
 preserve
-foreach input in reference live_csv {
-    if "`input'" == "live_csv" {
-        python: _verify_data360_retrieve("live_csv")
-    }
+python: _verify_data360_retrieve("live_csv")
+python: Macro.setLocal("first_year", str(reference_check.FIRST_YEAR))
+foreach input in checked_csv live_csv {
     import delimited using `"``input''"', clear varnames(1) asdouble
     // asdouble does not promote columns that Stata imports as integers.
     recast double population
@@ -107,12 +101,14 @@ foreach input in reference live_csv {
     assert year == floor(year)
     assert year == `first_year' + _n - 1
     assert !missing(population) & population > 0
-    if "`input'" == "reference" {
+    if "`input'" == "checked_csv" {
         local reference_rows = _N
         quietly save `"`reference_dta'"'
     }
 }
 assert _N == `reference_rows'
 cf year population using `"`reference_dta'"', all
-display as result "PASS: Stata matched all " _N " Python reference rows exactly."
+if `"`fixture'"' == "" local source "live"
+else local source "synthetic"
+display as result "PASS: All " _N " `source' rows matched before rounding and after Stata import."
 restore
