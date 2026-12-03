@@ -1,0 +1,4 @@
+v 3
+d stdata360: download World Bank Data360 data into Stata
+d Pilot version. It uses the Data360 test service and is not a release.
+p stdata360 Download World Bank Data360 data into Stata (pilot)
