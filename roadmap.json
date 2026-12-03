@@ -19,12 +19,12 @@
       "id": "first-installable-stdata360-pilot",
       "title": "First installable stdata360 pilot",
       "objective": "Give teammates an installable Stata package that checks their setup and downloads the Kenya population series from the Data360 test service through py-xcore.",
-      "status": "in-progress",
+      "status": "done",
       "features": [
         {
           "id": "install-help-setup-check-and-one-kenya-download",
           "title": "Install, help, setup check, and one Kenya download",
-          "status": "active",
+          "status": "done",
           "plan": ".cg-docs/plans/2026-12-03-stdata360-installable-pilot.md"
         }
       ]

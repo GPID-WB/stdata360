@@ -105,6 +105,16 @@ Each entry: what was decided, then the criteria used. "Orchestrator" means the s
 - D52. The length limit is stated in bytes (5,000), in the message, help file and README. Criteria: Stata counts bytes; the help file already uses bytes for the 2045 limit.
 - D53. The six verify findings were fixed in the same session, each new test was checked by removing its fix, and the full evidence was run again. Criteria: the review cycle should end with no open finding, and the evidence must come from the final files.
 
+**Publication (orchestrator, after the owner's decisions of 2026-12-03)**
+
+- D54. The five earlier `main` commits went first, in their own pull request #2, merged before the pilot pull request #3; draft #1 was closed with a note and its branch kept. Criteria: the pilot edits files those commits create, so it cannot be merged before them; the owner chose this order; one pull request per ClickUp subtask.
+- D55. A full local run on the exact head commit of each pull request counts as its check, and is recorded on GitHub as a commit status (`local/verification`, `local/pilot-checks`). `require_checks` stays `true`. Criteria: the owner's choice; the completion rule asks for a successful check on the latest pull request commit, and a commit status records the result on that exact commit.
+- D56. Pull requests are merged with a merge commit, not squashed. Criteria: keep each commit and its message.
+- D57. One ClickUp subtask per pull request: the existing "Verify Stata retrieves Data360 data through Python" for #2, and a new "First installable stdata360 pilot" for #3, with the plan steps as a checklist. Criteria: the owner's choice; project rule that every task is a direct subtask of the root; reuse before creating.
+- D58. The pilot is five commits: reference table, package (with its help file, which the manifest installs), pilot checks, README, and project records. Criteria: each commit holds one concern, so the pull request is easier to review.
+- D59. A "What to expect" note in the help file and README, and a new roadmap milestone `later-improvements` with two ideas: light automatic GitHub checks, and a help rewrite once the Python library is stable. Criteria: the owner's choices; a separate milestone lets the pilot milestone close.
+- D60. V9 installed from the GitHub raw address of the exact pushed commit, not the branch name. Criteria: a branch address can be served from a cache for a few minutes; a commit address is exact.
+
 ### Deviations
 
 - X1 (Phase 1 builder). One unintended web request: while checking return codes, the builder ran Stata's `search` command, which on this machine also searches stata.com. The request went to `www.stata.com` with the search words only; it did not contact Data360 or GitHub, and nothing was installed or changed. The builder then used Stata's local files instead, and later builders were told not to use `search`.
@@ -129,7 +139,7 @@ Each entry: what was decided, then the criteria used. "Orchestrator" means the s
 | V6 | 2 | Live Kenya frame equals standalone Python | Passed (reference made 22:38 UTC): 36 rows and 12 columns; same request, same Python environment, reference under one hour old, same columns in the same order, every cell equal as exact text; after conversion to numbers, year and population matched (`cf`); a second `get` into the same name gave 110 with no request. |
 | V7 | final | Installed help file content | Passed: the help file found inside the throwaway install folder converts to text and contains both subcommands, the Kenya example, every failure identifier with its code, the tested and not-verified versions, and the same pinned commit and source as the installed command. |
 | V8 | final | Earlier verification checks still pass | Passed: `tests/verify_data360_offline.do` from the repository root in its own session, and 70 Python unit tests. |
-| V9 | final | Clean install from the pushed GitHub branch | pending: needs owner approval to push |
+| V9 | final | Clean install from the pushed GitHub branch | Passed: after the owner approved the push, `net install` from `https://raw.githubusercontent.com/GPID-WB/stdata360/9d4ce6f…/` (the pushed head of `feat/stdata360-installable-pilot`) passed the same install assertions as V1, plus the check and offline `get` cases (13 outcomes ok, `~/temp/stdata360-pr/v9-9d4ce6f`). The final run before merge repeats it on the last commit. |
 | V10 | final | Versions and unverified list recorded here | Passed: see "Environment" and "Remaining uncertainty" below. |
 | V11 | final | Owner opens `help stdata360` in the Stata window (not required) | pending: owner |
 
@@ -159,13 +169,16 @@ From `environment.json` of the final run (`orchestrator/final gate 2`):
 
 ### Remaining uncertainty
 
-- V9 not run: installing from the pushed GitHub branch waits for the owner's approval to push.
 - V11 not run: opening `help stdata360` in the Stata window is for the owner (not required).
 - Not verified, as stated in the help file and README: Stata 16, 17 and 18, and Stata 19 without the StataNow updates; editions other than MP; Windows and Linux; Python 3.11, 3.12 and 3.14; Python from Anaconda or the operating system; the production service, other datasets and frequencies; pressing Break during a download.
 - Library versions other than those listed under Environment may build the table differently.
 - The 5,000-byte limit and the list of reserved names were checked on Stata 19.5 only.
 - The live result can change with the service's data; the pilot checks equality with a reference made in the same hour, not fixed numbers.
 
+### Accepted exceptions
+
+None. Every required evidence row passed.
+
 ### Final status
 
-Implementation, full review, fixes, verify review and its fixes done; no review finding is open except the three left to the owner (P1.3, P3.13, P3.14). All required evidence rows pass except V9, which waits for the owner's approval to push. The plan stays `active` and the roadmap feature stays `active` until V9 passes or the owner accepts an exception.
+Completed 2026-12-03. Every required evidence row (V1 to V10) passed through executed checks; V11 is optional and left to the owner. Review findings left to the owner were decided: P1.3 by pull request #2, P3.13 by the backlog item for light automatic checks; P3.14 (capturing lessons) remains for the owner. The plan is `completed`, and the roadmap feature and milestone are `done`. Pull request #3 and ClickUp subtask `1gar0bkp6p0` carry the merge evidence.

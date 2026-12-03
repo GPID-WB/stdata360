@@ -1,7 +1,8 @@
 ---
 date: 2026-12-03
 title: "First installable stdata360 pilot: install, help, check, and one Kenya download"
-status: active
+status: completed
+completed-date: 2026-12-03
 scope: "Standard"
 brainstorm: null
 language: "both"
