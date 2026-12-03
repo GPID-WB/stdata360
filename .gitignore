@@ -35,3 +35,7 @@
 .opencode/shared
 .opencode/skills
 temp/
+
+# Python bytecode caches
+__pycache__/
+*.pyc
