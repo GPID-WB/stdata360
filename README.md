@@ -27,8 +27,6 @@ Or install from GitHub:
 net install stdata360, from("https://raw.githubusercontent.com/GPID-WB/stdata360/main")
 ```
 
-The GitHub address works only once the pilot is merged into `main`, the main version of the project on GitHub. Until then, install from a local copy.
-
 `net install` copies three files into Stata's folder for added commands: the command, the help file, and a small Python file that passes data between Stata and `py-xcore`. To install a newer version over an older one, add `replace` to the same command, then restart Stata. Do not run the package with Stata's working folder set to the repository: Stata would then use the files there instead of the installed ones.
 
 To remove the package:
