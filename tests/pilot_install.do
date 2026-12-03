@@ -1,0 +1,216 @@
+// Pilot check: install stdata360 with net install into an empty throwaway
+// folder, use it, and remove it again.
+// Started by tests/run_pilot_checks.py --case install, which sets the
+// pilot_* locals, the throwaway install folder and the tested Python for this
+// session only. Not meant to be run by hand.
+version 16
+do `"`pilot_tests'/pilot_common.do"'
+
+// ---- Helpers for the help-file check (section 2a) ----
+capture program drop pilot_installed_settings
+capture program drop pilot_assert_help_pin
+
+// Return what the installed command's own settings program returns.
+// stdata360_settings is private to the ado-file, so a test cannot call it.
+// Its lines are copied from the installed file into a file of their own, run
+// from there, and dropped again. String scalars hold the text, not macros,
+// because the ado-file is full of quotes.
+program define pilot_installed_settings, rclass
+    version 16
+    syntax , ado(string) copy(string)
+    tempname text start length written
+    scalar `text' = char(10) + subinstr(fileread(`"`ado'"'), char(13), "", .)
+    scalar `start' = strpos(`text', char(10) + "program define stdata360_settings,")
+    if `start' == 0 pilot_fail settings_program_not_found
+    scalar `text' = substr(`text', `start' + 1, .)
+    scalar `length' = strpos(`text', char(10) + "end" + char(10))
+    if `length' == 0 pilot_fail settings_program_not_found
+    scalar `text' = substr(`text', 1, `length' + 4)
+    scalar `written' = filewrite(`"`copy'"', `text', 1)
+    capture program drop stdata360_settings
+    run `"`copy'"'
+    stdata360_settings
+    return add
+    program drop stdata360_settings
+end
+
+// The install command in the help text must name the source address and the
+// commit that the installed command holds, and the help must name no other.
+// Spaces and line breaks are removed first, because the long command wraps.
+program define pilot_assert_help_pin
+    version 16
+    syntax , text(string) source(string) commit(string)
+    tempname help rest
+    scalar `help' = subinstr(fileread(`"`text'"'), char(13), "", .)
+    scalar `help' = subinstr(subinstr(`help', char(10), "", .), " ", "", .)
+    if !ustrregexm(`help', "'py-xcore@git\+([^@']+)@([0-9a-f]+)'") {
+        pilot_fail help_install_command_missing
+    }
+    local found_source = ustrregexs(1)
+    local found_commit = ustrregexs(2)
+    if `"`found_source'"' != `"`source'"' pilot_fail help_source_differs
+    if "`found_commit'" != "`commit'" pilot_fail help_commit_differs
+    scalar `rest' = subinstr(`help', "`commit'", "", .)
+    if ustrregexm(`rest', "[0-9a-f]{40}") pilot_fail help_names_another_commit
+    scalar `rest' = subinstr(`help', `"git+`source'@`commit'"', "", .)
+    if strpos(`rest', "git+") pilot_fail help_names_another_source
+end
+
+// ---- Self-test: the runner must report a failing do-file as a failure ----
+if "`pilot_scenario'" == "fail_on_purpose" {
+    pilot_fail deliberate_failure
+}
+assert "`pilot_scenario'" == "install"
+
+// ---- 1. The session is outside the repository and nothing is installed ----
+assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
+assert `"`c(pwd)'"' == `"`pilot_work'"'
+assert `"`c(pwd)'"' != `"`pilot_source'"'
+assert `"`c(sysdir_plus)'"' == `"`pilot_plus'/"'
+foreach file in stdata360.ado stdata360.sthlp stdata360_handoff.py {
+    capture confirm file `"`c(pwd)'/`file'"'
+    assert _rc == 601
+    capture findfile `file'
+    assert _rc == 601
+}
+capture which stdata360
+assert _rc == 111
+local installed_before : dir `"`pilot_plus'"' files "*"
+assert `"`installed_before'"' == ""
+
+// ---- 2. Clean install: all three files resolve inside the install folder ----
+net install stdata360, from(`"`pilot_source'"')
+pilot_assert_installed, plus(`"`pilot_plus'"')
+
+local installed_ado `"`pilot_plus'/s/stdata360.ado"'
+local installed_sthlp `"`pilot_plus'/s/stdata360.sthlp"'
+local installed_py `"`pilot_plus'/py/stdata360_handoff.py"'
+foreach kind in ado sthlp py {
+    quietly checksum `"`installed_`kind''"'
+    local first_`kind' = r(checksum)
+}
+if "`pilot_source_is_folder'" == "1" {
+    // The installed files are exact copies of the source files.
+    local source_ado stdata360.ado
+    local source_sthlp stdata360.sthlp
+    local source_py stdata360_handoff.py
+    foreach kind in ado sthlp py {
+        quietly checksum `"`pilot_source'/`source_`kind''"'
+        assert r(checksum) == `first_`kind''
+    }
+}
+
+// The installed command answers. An unknown subcommand is a syntax error.
+capture noisily stdata360 not_a_subcommand
+assert _rc == 198
+
+// ---- 2a. The installed help file documents the pilot (plan row V7) ----
+// "help stdata360" itself is not asserted: in batch mode it always returns 0.
+// The evidence is the installed file: where Stata finds it, that it converts
+// to plain text, and what that text says.
+findfile stdata360.sthlp
+local found_help `"`r(fn)'"'
+assert strpos(`"`found_help'"', `"`pilot_plus'/"') == 1
+local help_text `"`pilot_work'/help.txt"'
+translate `"`found_help'"' `"`help_text'"', translator(smcl2txt) replace
+confirm file `"`help_text'"'
+// A second, wide copy for the checks against the installed settings below.
+// The pinned install command holds a word longer than the default line of 79
+// characters. The translator breaks such a word and marks the break with an
+// indented "> ", which the helpers do not remove. linesize() applies to this
+// one call only and changes no setting.
+local help_wide `"`pilot_work'/help_wide.txt"'
+translate `"`found_help'"' `"`help_wide'"', translator(smcl2txt) linesize(255) replace
+confirm file `"`help_wide'"'
+
+// Both subcommands, with the full syntax of get.
+pilot_assert_message `"`help_text'"' "stdata360 check"
+pilot_assert_message `"`help_text'"' "stdata360 get, agency(string) dataflow(string) key(string) start(string) frame(name)"
+
+// The Kenya example, the conversion to numbers, and how to look at the frame.
+pilot_assert_message `"`help_text'"' "stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) frame(kenya)"
+pilot_assert_message `"`help_text'"' "frame kenya: destring TIME_PERIOD OBS_VALUE, replace"
+pilot_assert_message `"`help_text'"' "frame kenya: list TIME_PERIOD OBS_VALUE in 1/5"
+
+// Every failure: its return code next to its identifier. The codes are
+// written here independently of the package files.
+local code_syntax 198
+local code_frame_exists 110
+local code_python_unavailable 8361
+local code_python_unsupported 8362
+local code_handoff_unavailable 8363
+local code_pyxcore_missing 8364
+local code_pyxcore_untested 8365
+local code_download_failed 8366
+local code_transfer_failed 8367
+foreach failure in syntax frame_exists python_unavailable python_unsupported ///
+    handoff_unavailable pyxcore_missing pyxcore_untested download_failed ///
+    transfer_failed {
+    pilot_assert_message `"`help_text'"' "`code_`failure'' `failure'"
+}
+pilot_assert_message `"`help_text'"' "7102"
+pilot_assert_message `"`help_text'"' "2045"
+
+// The pilot notice, the tested versions and the not-verified list.
+foreach phrase in "not a release" "test service" "StataNow 19.5 MP" ///
+    "3 June 2026" "macOS" "Apple Silicon" "Python 3.13.13" "py-xcore 0.6.0" ///
+    "Not verified" "Stata 16, 17, 18" "other than MP" "Windows and Linux" ///
+    "Python 3.11, 3.12 and 3.14" "Anaconda" "production service" "Break" ///
+    "Open decisions" "placeholder" "GPID-WB/stdata360" {
+    pilot_assert_message `"`help_text'"' "`phrase'"
+}
+
+// The pinned install command and the service address are the ones that the
+// installed command holds in stdata360_settings.
+pilot_installed_settings, ado(`"`installed_ado'"') copy(`"`pilot_work'/installed_settings.do"')
+local settings_source `"`r(pyxcore_source)'"'
+local settings_commit "`r(pyxcore_commit)'"
+local settings_endpoint `"`r(endpoint)'"'
+local settings_pyxcore "`r(pyxcore_version)'"
+assert `"`settings_source'"' != "" & "`settings_commit'" != ""
+assert `"`settings_endpoint'"' != "" & "`settings_pyxcore'" != ""
+capture stdata360_settings
+assert _rc == 199
+pilot_assert_help_pin, text(`"`help_wide'"') source(`"`settings_source'"') commit("`settings_commit'")
+local install_command `"uv pip install --python "<path to python>" 'py-xcore @ git+`settings_source'@`settings_commit''"'
+pilot_assert_message `"`help_wide'"' `"`install_command'"'
+pilot_assert_message `"`help_wide'"' `"`settings_endpoint'"'
+pilot_assert_message `"`help_wide'"' "py-xcore `settings_pyxcore'"
+
+// ---- 3. A second install of the identical source returns 0, changes nothing ----
+capture noisily net install stdata360, from(`"`pilot_source'"')
+assert _rc == 0
+foreach kind in ado sthlp py {
+    quietly checksum `"`installed_`kind''"'
+    assert r(checksum) == `first_`kind''
+}
+
+// ---- 4. A changed source without replace returns 602, first install stays ----
+if `"`pilot_changed_source'"' != "" {
+    capture noisily net install stdata360, from(`"`pilot_changed_source'"')
+    assert _rc == 602
+    foreach kind in ado sthlp py {
+        quietly checksum `"`installed_`kind''"'
+        assert r(checksum) == `first_`kind''
+    }
+    discard
+    pilot_assert_installed, plus(`"`pilot_plus'"')
+    capture noisily stdata360 not_a_subcommand
+    assert _rc == 198
+}
+
+// ---- 5. Uninstall removes the command, the help file and the handoff ----
+ado uninstall stdata360
+discard
+capture which stdata360
+assert _rc == 111
+foreach file in stdata360.ado stdata360.sthlp stdata360_handoff.py {
+    capture findfile `file'
+    assert _rc == 601
+}
+foreach folder in s py {
+    local left : dir `"`pilot_plus'/`folder'"' files "stdata360*"
+    assert `"`left'"' == ""
+}
+
+pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
