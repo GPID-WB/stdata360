@@ -14,6 +14,40 @@
           "plan": ".cg-docs/plans/2026-12-01-verify-stata-python-data360.md"
         }
       ]
+    },
+    {
+      "id": "first-installable-stdata360-pilot",
+      "title": "First installable stdata360 pilot",
+      "objective": "Give teammates an installable Stata package that checks their setup and downloads the Kenya population series from the Data360 test service through py-xcore.",
+      "status": "in-progress",
+      "features": [
+        {
+          "id": "install-help-setup-check-and-one-kenya-download",
+          "title": "Install, help, setup check, and one Kenya download",
+          "status": "active",
+          "plan": ".cg-docs/plans/2026-12-03-stdata360-installable-pilot.md"
+        }
+      ]
+    },
+    {
+      "id": "later-improvements",
+      "title": "Later improvements",
+      "objective": "Hold work deferred until the Python library is more stable, so it is not lost.",
+      "status": "planned",
+      "features": [
+        {
+          "id": "light-automatic-github-checks",
+          "title": "Add light automatic GitHub checks on pull requests, kept loose while the package changes often",
+          "status": "idea",
+          "plan": null
+        },
+        {
+          "id": "rewrite-help-once-the-python-library-is-stable",
+          "title": "Rewrite the help file once the Python library interface is stable",
+          "status": "idea",
+          "plan": null
+        }
+      ]
     }
   ]
 }
