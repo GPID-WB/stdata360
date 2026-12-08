@@ -7,7 +7,8 @@
 //   unsupported_python          Python outside 3.11 to 3.14, not yet started
 //   unsupported_python_started  the same, with Python already started
 //   pyxcore_missing             a supported Python without py-xcore
-//   pyxcore_untested            a py-xcore version other than 0.6.0
+//   pyxcore_untested            a py-xcore version other than 0.7.0
+// On a Mac, the four Python and py-xcore messages start with stdata360 setup.
 //   handoff_mismatch            the handoff reports another version than the command
 //   handoff_missing             the handoff file cannot be loaded
 version 16
@@ -20,11 +21,13 @@ local code_python_unsupported 8362
 local code_handoff_unavailable 8363
 local code_pyxcore_missing 8364
 local code_pyxcore_untested 8365
-local expected_command "0.1.0"
+local expected_command "0.2.0"
 local range "Python 3.11 to 3.14"
 local tested "3.13 is the tested version"
-local library "py-xcore @ git+https://github.com/tonyfujs/py-xcore@02d7589659aec550492b39661c94b267f1db6f85"
-local unchanged "stdata360 installs nothing and changes no setting"
+local library "py-xcore @ https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip"
+local unchanged "stdata360 never changes your permanent Python setting. stdata360 setup installs only into `pilot_home'."
+local easiest "Easiest: type stdata360 setup It makes a private Python with py-xcore 0.7.0 for stdata360."
+local by_hand "Or set up Python by hand:"
 local message `"`pilot_work'/message.log"'
 
 net install stdata360, from(`"`pilot_source'"')
@@ -60,6 +63,7 @@ if "`pilot_scenario'" == "no_python" {
     pilot_assert_message `"`message'"' `"python set exec "<full path to python>""'
     pilot_assert_message `"`message'"' "stdata360 check"
     pilot_assert_message `"`message'"' "`unchanged'"
+    pilot_assert_message `"`message'"' "`easiest' Then type stdata360 check. `by_hand'"
     pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
     exit
 }
@@ -92,12 +96,14 @@ if inlist("`pilot_scenario'", "unsupported_python", "unsupported_python_started"
     pilot_assert_message `"`message'"' "Stata cannot switch Python once Python has started"
     pilot_assert_message `"`message'"' "`unchanged'"
     if `started' {
+        pilot_assert_message `"`message'"' "`easiest' Then restart Stata and type stdata360 check. `by_hand'"
         pilot_assert_message `"`message'"' "Python has already started in this Stata session. Restart Stata first"
         // Stata refuses to switch now, as the message says.
         capture python set exec `"`pilot_tested_python'"'
         assert _rc == 7101
     }
     else {
+        pilot_assert_message `"`message'"' "`easiest' Then type stdata360 check. `by_hand'"
         pilot_assert_message `"`message'"' "Python has not started in this Stata session, so you can type now"
         // Follow the message in this same session: switch, then check again.
         python set exec `"`pilot_tested_python'"'
@@ -128,7 +134,7 @@ if "`pilot_scenario'" == "pyxcore_untested" {
     pilot_assert_installed, plus(`"`pilot_plus'"')
     // No other release exists, so the test replaces the handoff's version reader.
     python: import stdata360_handoff
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.5.0", "abc")
+    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.5.0", "abc", "")
     local expected_code `code_pyxcore_untested'
 }
 if "`pilot_scenario'" == "handoff_mismatch" {
@@ -155,13 +161,20 @@ pilot_assert_message `"`message'"' "`unchanged'"
 if "`pilot_scenario'" == "pyxcore_missing" {
     pilot_assert_message `"`message'"' "py-xcore is missing from the Python that Stata uses"
     pilot_assert_message `"`message'"' "No module named 'py_xcore'"
-    pilot_assert_message `"`message'"' "py-xcore 0.6.0"
+    pilot_assert_message `"`message'"' "py-xcore 0.7.0"
     pilot_assert_message `"`message'"' `"`install_command'"'
 }
 if "`pilot_scenario'" == "pyxcore_untested" {
     pilot_assert_message `"`message'"' "py-xcore 0.5.0"
-    pilot_assert_message `"`message'"' "py-xcore 0.6.0"
+    pilot_assert_message `"`message'"' "py-xcore 0.7.0"
     pilot_assert_message `"`message'"' `"`install_command'"'
+}
+if inlist("`pilot_scenario'", "pyxcore_missing", "pyxcore_untested") {
+    pilot_assert_message `"`message'"' "`easiest' Then restart Stata and type stdata360 check. `by_hand'"
+    // The manual line no longer asks for access to the GitHub repository.
+    tempname text
+    scalar `text' = fileread(`"`message'"')
+    assert strpos(`text', "access to the library") == 0
 }
 if "`pilot_scenario'" == "handoff_mismatch" {
     pilot_assert_message `"`message'"' "version 0.0.9"

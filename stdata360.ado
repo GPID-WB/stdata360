@@ -137,6 +137,7 @@ program define stdata360_check, rclass
     // Stata can switch only before Python starts, so this comes first.
     stdata360_private_python
     local private `"`r(exec)'"'
+    local switched 0
     if `"`private'"' != "" {
         capture python query
         local query_rc = _rc
@@ -154,9 +155,10 @@ program define stdata360_check, rclass
                 stdata360_fail python_other_started
             }
             python set exec `"`private'"'
-            // noisily: get runs this check quietly, and the user should still
-            // see which Python is used.
-            noisily display as text `"Using stdata360's private Python for this session: `private'"'
+            local switched 1
+            // get runs this check quietly and shows this line itself, from
+            // r(switched): noisily cannot undo a caller's quietly.
+            display as text `"Using stdata360's private Python for this session: `private'"'
         }
     }
 
@@ -257,6 +259,7 @@ program define stdata360_check, rclass
     }
     display as text "  The setup is ready."
 
+    return local switched "`switched'"
     return local note "`handoff_note'"
     return local warning "`handoff_warning'"
     return local endpoint "`endpoint'"
@@ -656,10 +659,16 @@ program define stdata360_get, rclass
         exit 198
     }
 
-    // 2. The setup check.
+    // 2. The setup check. Its messages on failure are error text, so they
+    // show; the line on a switch to the private Python is shown here.
     quietly stdata360_check
-    foreach name in version endpoint pyxcore_version python_version {
+    foreach name in version endpoint pyxcore_version python_version python_exec switched {
         local `name' `"`r(`name')'"'
+    }
+    local after_switch
+    if "`switched'" == "1" {
+        display as text `"Using stdata360's private Python for this session: `python_exec'"'
+        local after_switch ", except the switch to stdata360's private Python for this session"
     }
 
     // 3. Download, check and copy, in Python.
@@ -667,7 +676,7 @@ program define stdata360_get, rclass
     local handoff_failure
     python: import stdata360_handoff; stdata360_handoff.get_table()
     if "`handoff_failure'" != "" {
-        display as error "  Nothing was created (`handoff_failure'). Your data, frames and settings are unchanged."
+        display as error "  Nothing was created (`handoff_failure'). Your data, frames and settings are unchanged`after_switch'."
         stdata360_fail `handoff_failure'
     }
 
@@ -679,7 +688,7 @@ program define stdata360_get, rclass
     if "`rows' `columns'" != "`table_rows' `table_columns'" {
         display as error "stdata360: the copy is incomplete: the frame has `rows' rows and `columns' columns,"
         display as error "  but the table has `table_rows' rows and `table_columns' columns."
-        display as error "  Nothing was created (transfer_failed). Your data, frames and settings are unchanged."
+        display as error "  Nothing was created (transfer_failed). Your data, frames and settings are unchanged`after_switch'."
         stdata360_fail transfer_failed
     }
     frame rename `copy_frame' `frame'

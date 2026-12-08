@@ -10,10 +10,21 @@ Batch Stata returns success to the shell even when a do-file fails. Each test
 do-file writes a pass marker as its last command; a missing marker is a
 failure.
 
+Every Stata session also gets ``STDATA360_HOME`` inside the run folder, so the
+real ``~/.local/share/stdata360`` (stdata360's private Python) never affects a
+case and is never changed. Where a case needs a complete private Python
+without downloads, the runner builds a stand-in of links to the tested
+Python's environment; it never writes into that environment, and after each
+case it checks that the environment and its py-xcore are still in place.
+
 Example:
     python tests/run_pilot_checks.py --case install check \
         --stata <stata program> --python <tested python> \
         --run-dir <new empty folder outside the repository>
+
+Cases: install, check, guidance, get-offline, regression, setup-offline and
+switch run offline; get-live and setup-live need --live (setup-live downloads
+uv's Python and py-xcore, about 270 MB, into the run folder).
 
 To add a case, write a function that takes a ``Context`` and returns a list of
 ``Outcome`` and register it with ``@case("<name>")``. Cases that start Stata
@@ -27,9 +38,11 @@ import os
 import platform
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
@@ -49,6 +62,14 @@ ENVIRONMENT_KEYS = (
 PERMANENT_KEYS = ("python_exec", "python_userpath", "sysdir_plus", "sysdir_personal", "adopath")
 # Libraries whose versions decide what the downloaded table looks like.
 DEPENDENCIES = ("py-xcore", "pysdmx", "pandas", "pyarrow", "numpy", "httpx")
+READY_FILE = "stdata360-ready"
+SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+# The user's real folder for stdata360's private Python. No session may use it.
+REAL_HOME = Path.home() / ".local" / "share" / "stdata360"
+# Web traffic sent to a closed local port: downloads fail at once, offline.
+NO_NETWORK = {"https_proxy": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9",
+              "all_proxy": "http://127.0.0.1:9", "ALL_PROXY": "http://127.0.0.1:9",
+              "no_proxy": "", "NO_PROXY": ""}
 
 
 @dataclass(frozen=True)
@@ -75,9 +96,17 @@ class Session:
     """One fresh Stata session that runs one scenario of a test do-file.
 
     ``python`` names the interpreter the session selects: ``tested``, ``bare``,
-    ``unsupported``, or ``none`` (Stata is started with an emptied PATH, so it
-    finds no Python at all). ``expect_failure`` is the failure label that must
-    appear in the log when the session is meant to fail.
+    ``unsupported``, ``private`` (the session's private Python path),
+    ``default`` (no choice: Stata's own setting), or ``none`` (Stata is started
+    with an emptied PATH, so it finds no Python at all). ``expect_failure`` is
+    the failure label that must appear in the log when the session is meant to
+    fail.
+
+    ``home`` is the session's ``STDATA360_HOME``, relative to the case folder;
+    empty means ``<session>/home``. ``private`` asks the runner to build a
+    stand-in private Python there first: ``ready`` (complete) or ``unready``
+    (no ready file). ``environment`` adds settings to the session's
+    environment.
     """
 
     name: str
@@ -87,6 +116,9 @@ class Session:
     source: str | None = None
     values: dict[str, str] = field(default_factory=dict)
     expect_failure: str = ""
+    home: str = ""
+    private: str = ""
+    environment: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -127,9 +159,35 @@ def stata_quote(value: str) -> str:
     return "`\"" + value + "\"'"
 
 
-def run_stata(ctx: Context, folder: Path, do_name: str, *, empty_path: bool = False) -> str:
+def session_environment(home: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment of a Stata session: STDATA360_HOME always in the run folder.
+
+    Settings that the setup script reads are removed, so the user's own
+    environment cannot change a case; a case sets them through ``extra``.
+    """
+    environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", STDATA360_HOME=str(home))
+    for name in ("STDATA360_SETUP_PATH", "STANDIN_MODE"):
+        environment.pop(name, None)
+    environment.update(extra or {})
+    return environment
+
+
+def check_home(home: Path, run_dir: Path) -> None:
+    """Refuse a STDATA360_HOME outside the run folder or inside the real one (R12)."""
+    resolved = home.resolve()
+    if run_dir not in resolved.parents:
+        raise ValueError(f"STDATA360_HOME must be inside the run folder: {home}")
+    real = REAL_HOME.resolve()
+    if resolved == real or real in resolved.parents:
+        raise ValueError(f"STDATA360_HOME must not be the real private Python folder: {home}")
+
+
+def run_stata(ctx: Context, folder: Path, do_name: str, *, empty_path: bool = False,
+              home: Path | None = None, extra: dict[str, str] | None = None) -> str:
     """Run one do-file in batch mode with ``folder`` as working folder; return the log."""
-    environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    home = home or folder / "home"
+    check_home(home, ctx.run_dir)
+    environment = session_environment(home, extra)
     if empty_path:
         environment["PATH"] = ""
     log = folder / (Path(do_name).stem + ".log")
@@ -148,18 +206,105 @@ def run_stata(ctx: Context, folder: Path, do_name: str, *, empty_path: bool = Fa
     return log.read_text(encoding="utf-8", errors="replace")
 
 
-def session_python(ctx: Context, session: Session) -> str | None:
-    """Return the interpreter path a session selects, or None for ``none``."""
+def session_python(ctx: Context, session: Session, home: Path) -> str | None:
+    """Return the interpreter path a session selects, or None for ``none`` and ``default``."""
     paths = {"tested": ctx.python, "bare": ctx.bare_python,
-             "unsupported": ctx.unsupported_python, "none": None}
+             "unsupported": ctx.unsupported_python, "none": None, "default": None,
+             "private": str(home / "python" / "bin" / "python")}
     if session.python not in paths:
         raise ValueError(f"Unknown session Python: {session.python}")
-    if session.python != "none" and not paths[session.python]:
+    if session.python in ("bare", "unsupported") and not paths[session.python]:
         raise ValueError(f"Session {session.name} needs --{session.python}-python")
     return paths[session.python]
 
 
-def write_wrapper(ctx: Context, session: Session, folder: Path) -> Path:
+def session_home(ctx: Context, case_name: str, session: Session) -> Path:
+    case_folder = ctx.run_dir / case_name
+    return case_folder / (session.home or f"{session.name}/home")
+
+
+def tested_environment(ctx: Context) -> Path:
+    """The folder of the tested Python's virtual environment (holds pyvenv.cfg)."""
+    environment = Path(ctx.python).parent.parent
+    if not (environment / "pyvenv.cfg").is_file():
+        raise ValueError(f"--python must be the python of a virtual environment: {ctx.python}")
+    return environment
+
+
+def build_private_python(ctx: Context, home: Path, *, ready: bool) -> Path:
+    """Build a stand-in private Python in ``home`` without any download (review P3).
+
+    ``<home>/python`` is a real folder in the run folder holding a link to the
+    tested Python, a copy of its environment's ``pyvenv.cfg``, a link to its
+    ``lib`` folder and, if ``ready``, its own ready file. Removing the folder
+    removes only the links, so the tested environment is never changed.
+    """
+    check_home(home, ctx.run_dir)
+    source = tested_environment(ctx)
+    private = home / "python"
+    (private / "bin").mkdir(parents=True)
+    (private / "bin" / "python").symlink_to(ctx.python)
+    shutil.copyfile(source / "pyvenv.cfg", private / "pyvenv.cfg")
+    (private / "lib").symlink_to(source / "lib", target_is_directory=True)
+    if ready:
+        (private / READY_FILE).write_text("stand-in built by run_pilot_checks.py\n",
+                                          encoding="utf-8")
+    return private
+
+
+def write_standin_uv(ctx: Context, folder: Path) -> Path:
+    """Write a stand-in uv for the setup cases; return its folder.
+
+    ``venv --help`` mentions ``--managed-python``; ``venv <env>`` builds the
+    stand-in private Python of links (without the ready file, which the setup
+    script writes); ``pip install`` does nothing. With ``STANDIN_MODE=verify_fail``
+    the Python it builds cannot answer, so the script's verification fails.
+    Each call is recorded in ``uv-calls.log`` next to the program.
+    """
+    source = tested_environment(ctx)
+    bin_folder = folder / "bin"
+    bin_folder.mkdir(parents=True)
+    calls = shlex.quote(str(bin_folder / "uv-calls.log"))
+    lines = [
+        "#!/bin/sh",
+        "# Stand-in uv, written by tests/run_pilot_checks.py.",
+        f"printf 'uv %s\\n' \"$*\" >> {calls}",
+        'case "$1" in',
+        '    --version) echo "uv 0.0.0 (stand-in)" ;;',
+        "    venv)",
+        '        if [ "${2:-}" = "--help" ]; then echo "      --managed-python"; exit 0; fi',
+        '        for last in "$@"; do :; done',
+        '        mkdir -p "$last/bin"',
+        '        if [ "${STANDIN_MODE:-}" = "verify_fail" ]; then',
+        "            printf '#!/bin/sh\\nexit 1\\n' > \"$last/bin/python\"",
+        '            chmod +x "$last/bin/python"',
+        "            exit 0",
+        "        fi",
+        f'        ln -s {shlex.quote(ctx.python)} "$last/bin/python"',
+        f'        cp {shlex.quote(str(source / "pyvenv.cfg"))} "$last/pyvenv.cfg"',
+        f'        ln -s {shlex.quote(str(source / "lib"))} "$last/lib"',
+        "        ;;",
+        "    pip) ;;",
+        "esac",
+        "exit 0",
+    ]
+    program = bin_folder / "uv"
+    program.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    program.chmod(0o755)
+    return bin_folder
+
+
+def tested_python_intact(ctx: Context, expected: dict[str, str]) -> Outcome | None:
+    """After a case: the tested Python and its py-xcore must still be in place."""
+    if not expected:
+        return None
+    found = python_packages(ctx.python)
+    passed = Path(ctx.python).exists() and found.get("py-xcore") == expected.get("py-xcore")
+    return Outcome("tested-python-intact", passed,
+                   f"tested Python present with py-xcore {found.get('py-xcore', '?')}")
+
+
+def write_wrapper(ctx: Context, session: Session, folder: Path, home: Path) -> Path:
     """Write the do-file that sets session-only paths and runs the test do-file."""
     plus = folder / "plus"
     plus.mkdir()
@@ -174,6 +319,8 @@ def write_wrapper(ctx: Context, session: Session, folder: Path) -> Path:
         "marker": str(folder / "marker.txt"),
         "token": ctx.token,
         "tested_python": ctx.python,
+        "home": str(home),
+        "run_dir": str(ctx.run_dir),
         **session.values,
     }
     lines = [
@@ -182,7 +329,7 @@ def write_wrapper(ctx: Context, session: Session, folder: Path) -> Path:
         "version 16",
         f"sysdir set PLUS {stata_quote(str(plus))}",
     ]
-    interpreter = session_python(ctx, session)
+    interpreter = session_python(ctx, session, home)
     if interpreter:
         lines.append(f"python set exec {stata_quote(interpreter)}")
     lines += [f"local pilot_{key} {stata_quote(value)}" for key, value in values.items()]
@@ -201,12 +348,19 @@ def run_session(ctx: Context, case_name: str, session: Session) -> Outcome:
     folder = ctx.run_dir / case_name / session.name
     folder.mkdir(parents=True)
     name = f"{case_name}/{session.name}"
+    home = session_home(ctx, case_name, session)
     try:
-        wrapper = write_wrapper(ctx, session, folder)
-    except ValueError as error:
+        check_home(home, ctx.run_dir)
+        if session.private and not (home / "python").exists():
+            build_private_python(ctx, home, ready=session.private == "ready")
+        wrapper = write_wrapper(ctx, session, folder, home)
+    except (OSError, ValueError) as error:
         say(f"[{name}] FAILURE: {error}")
         return Outcome(name, False, str(error))
-    log = run_stata(ctx, folder, wrapper.name, empty_path=session.python == "none")
+    started = time.monotonic()
+    log = run_stata(ctx, folder, wrapper.name, empty_path=session.python == "none",
+                    home=home, extra=session.environment)
+    seconds = time.monotonic() - started
     marker = folder / "marker.txt"
     expected_marker = f"PASS {ctx.token} {session.scenario}"
     marked = marker.is_file() and marker.read_text(encoding="utf-8").strip() == expected_marker
@@ -220,7 +374,7 @@ def run_session(ctx: Context, case_name: str, session: Session) -> Outcome:
     else:
         passed = verdict == "PASS"
         detail = f"reported as {verdict}"
-    say(f"[{name}] {detail} -> {'ok' if passed else 'NOT ok'}")
+    say(f"[{name}] {detail} -> {'ok' if passed else 'NOT ok'} ({seconds:.0f} s)")
     say(f"    log: {folder / 'session.log'}")
     say(log_tail(log, 6 if passed else 30))
     return Outcome(name, passed, detail)
@@ -241,7 +395,7 @@ def record_environment(ctx: Context, name: str) -> dict[str, str]:
     lines += [f"file write `out' `\"{key}=`c({key})'\"' _n" for key in ENVIRONMENT_KEYS]
     lines.append("file close `out'")
     (folder / "environment.do").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    log = run_stata(ctx, folder, "environment.do")
+    log = run_stata(ctx, folder, "environment.do", home=folder / "home")
     record: dict[str, str] = {}
     output = folder / "environment.txt"
     if output.is_file():
@@ -264,6 +418,17 @@ def real_install_files(record: dict[str, str]) -> list[str]:
                 status = path.stat()
                 found.append(f"{path} size={status.st_size} mtime={status.st_mtime_ns}")
     return found
+
+
+def tree_state(folder: Path) -> list[str]:
+    """Names, sizes and times of everything below ``folder`` (links not followed)."""
+    if not folder.exists():
+        return []
+    state = []
+    for path in sorted(folder.rglob("*")):
+        status = path.lstat()
+        state.append(f"{path.relative_to(folder)} {status.st_size} {status.st_mtime_ns}")
+    return state
 
 
 def python_packages(python: str | None) -> dict[str, str]:
@@ -353,7 +518,7 @@ def check_case(ctx: Context) -> list[Outcome]:
     return run_sessions(ctx, "check", [
         Session("tested", "pilot_check.do", "tested"),
         Session("python-first", "pilot_check.do", "python_first"),
-        Session("commit-warning", "pilot_check.do", "commit_warning"),
+        Session("source-warning", "pilot_check.do", "source_warning"),
     ])
 
 
@@ -381,6 +546,88 @@ def get_offline_case(ctx: Context) -> list[Outcome]:
         Session("errors", "pilot_get_offline.do", "errors"),
         Session("compare", "pilot_get_offline.do", "compare"),
     ])
+
+
+@case("setup-offline")
+def setup_offline_case(ctx: Context) -> list[Outcome]:
+    """``stdata360 setup`` from a ``net install`` copy, with a stand-in uv: no downloads.
+
+    The stand-in uv is the only uv the setup script can find
+    (``STDATA360_SETUP_PATH``). Where uv must be missing, a proxy that refuses
+    connections makes the installer download fail at once, without the network.
+    """
+    folder = ctx.run_dir / "setup-offline"
+    try:
+        standin = write_standin_uv(ctx, folder)
+    except (OSError, ValueError) as error:
+        say(f"[setup-offline] FAILURE: {error}")
+        return [Outcome("setup-offline/stand-in", False, str(error))]
+    with_uv = {"STDATA360_SETUP_PATH": f"{standin}:{SYSTEM_PATH}"}
+    calls = {"uv_calls": str(standin / "uv-calls.log")}
+    return run_sessions(ctx, "setup-offline", [
+        Session("main", "pilot_setup.do", "main", environment=with_uv, values=calls),
+        Session("python-started", "pilot_setup.do", "python_started", environment=with_uv),
+        Session("uv-unavailable", "pilot_setup.do", "uv_unavailable",
+                environment={"STDATA360_SETUP_PATH": SYSTEM_PATH, **NO_NETWORK}),
+        Session("verify-fails", "pilot_setup.do", "verify_fails",
+                environment={**with_uv, "STANDIN_MODE": "verify_fail"}),
+        Session("unsafe-folder", "pilot_setup.do", "unsafe_folder", home="unsafe/home$folder",
+                environment=with_uv),
+        Session("messages", "pilot_setup.do", "messages"),
+    ])
+
+
+@case("switch")
+def switch_case(ctx: Context) -> list[Outcome]:
+    """The automatic switch to a complete private Python, and when it must not happen."""
+    return run_sessions(ctx, "switch", [
+        Session("private-used", "pilot_switch.do", "private_used", python="unsupported",
+                private="ready"),
+        Session("other-started", "pilot_switch.do", "other_started", python="unsupported",
+                private="ready"),
+        Session("no-private", "pilot_switch.do", "no_private", python="unsupported"),
+        Session("half-built", "pilot_switch.do", "half_built", python="unsupported",
+                private="unready"),
+        Session("already-private", "pilot_switch.do", "already_private", python="private",
+                private="ready"),
+        Session("no-python", "pilot_switch.do", "no_python", python="none", private="ready"),
+        Session("nothing-permanent", "pilot_switch.do", "nothing_permanent", python="default"),
+        # get switches through its quiet check and must still say so. A proxy
+        # that refuses connections makes the download fail without the network.
+        Session("get-switch", "pilot_switch.do", "get_switch", python="unsupported",
+                private="ready", environment=NO_NETWORK),
+    ])
+
+
+@case("setup-live", live=True)
+def setup_live_case(ctx: Context) -> list[Outcome]:
+    """The real setup: real uv (or its installer), real downloads into the run folder.
+
+    Then, in new sessions with the same folder: check and the Kenya get without
+    python set exec, and a second setup that reports "already set up".
+    """
+    home = "home"
+    profiles = [Path.home() / name for name in
+                (".zshrc", ".zprofile", ".bashrc", ".bash_profile", ".profile")]
+
+    def profile_state() -> list[str]:
+        return [f"{path} {path.stat().st_size} {path.stat().st_mtime_ns}"
+                for path in profiles if path.is_file()]
+
+    profiles_before = profile_state()
+    outcomes = run_sessions(ctx, "setup-live", [
+        Session("setup", "pilot_setup_live.do", "setup", python="default", home=home),
+        Session("use", "pilot_setup_live.do", "use", python="default", home=home),
+        Session("again", "pilot_setup_live.do", "again", python="default", home=home),
+    ])
+    folder = ctx.run_dir / "setup-live" / home
+    size = sum(path.lstat().st_size for path in folder.rglob("*")) if folder.is_dir() else 0
+    say(f"[setup-live] the private Python folder holds {size / 1e6:.0f} MB: {folder}")
+    outcomes.append(Outcome("setup-live/size", 0 < size < 1e9,
+                            f"{size / 1e6:.0f} MB in {folder}"))
+    outcomes.append(Outcome("setup-live/profiles-unchanged", profile_state() == profiles_before,
+                            "the user's shell profile files have the same size and time"))
+    return outcomes
 
 
 @case("get-live", live=True)
@@ -432,7 +679,7 @@ def regression_case(ctx: Context) -> list[Outcome]:
         subprocess.run(
             # Quoted, so that a run folder with spaces reaches Stata as one path.
             [ctx.stata, "-b", "do", f'"{wrapper}"'], cwd=REPOSITORY,
-            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"), timeout=SESSION_TIMEOUT,
+            env=session_environment(folder / "home"), timeout=SESSION_TIMEOUT,
             check=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -454,7 +701,7 @@ def regression_case(ctx: Context) -> list[Outcome]:
     with unit_log.open("w", encoding="utf-8") as stream:
         result = subprocess.run(
             [ctx.python, "-m", "unittest", "discover", "-s", "tests", "-v"], cwd=REPOSITORY,
-            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"), timeout=SESSION_TIMEOUT,
+            env=session_environment(folder / "home"), timeout=SESSION_TIMEOUT,
             check=False, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
         )
     passed = result.returncode == 0
@@ -522,6 +769,10 @@ def main(arguments: list[str] | None = None) -> int:
 
     before = record_environment(ctx, "environment-before")
     files_before = real_install_files(before)
+    real_home_before = tree_state(REAL_HOME)
+    expected_packages = python_packages(ctx.python)
+    if "error" in expected_packages:
+        expected_packages = {}
     outcomes: list[Outcome] = []
     skipped: list[str] = []
     for name in requested:
@@ -535,6 +786,11 @@ def main(arguments: list[str] | None = None) -> int:
             continue
         say(f"==== case: {name}")
         outcomes += CASES[name](ctx)
+        intact = tested_python_intact(ctx, expected_packages)
+        if intact:
+            outcomes.append(Outcome(f"{name}/{intact.name}", intact.passed, intact.detail))
+            if not intact.passed:
+                say(f"[{name}] FAILURE: {intact.detail}")
 
     after = record_environment(ctx, "environment-after")
     files_after = real_install_files(after)
@@ -548,6 +804,9 @@ def main(arguments: list[str] | None = None) -> int:
     outcomes.append(Outcome("environment/real-install-untouched", files_before == files_after,
                             f"{len(files_before)} {PACKAGE} file(s) in the user's real install "
                             f"and personal folders before, {len(files_after)} after"))
+    outcomes.append(Outcome("environment/real-private-python-untouched",
+                            tree_state(REAL_HOME) == real_home_before,
+                            f"{REAL_HOME} is unchanged ({len(real_home_before)} entries)"))
 
     environment = {
         "stata": {key: before.get(key, "") for key in ENVIRONMENT_KEYS},

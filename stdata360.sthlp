@@ -8,7 +8,8 @@
 {viewerjumpto "Syntax" "stdata360##syntax"}{...}
 {viewerjumpto "Description" "stdata360##description"}{...}
 {viewerjumpto "Options" "stdata360##options"}{...}
-{viewerjumpto "Setup" "stdata360##setup"}{...}
+{viewerjumpto "Setting up Python" "stdata360##setup"}{...}
+{viewerjumpto "If setup is not available" "stdata360##manual"}{...}
 {viewerjumpto "Examples" "stdata360##examples"}{...}
 {viewerjumpto "Stored results" "stdata360##results"}{...}
 {viewerjumpto "Failure codes" "stdata360##failures"}{...}
@@ -36,22 +37,24 @@ version of the service kept for trials. It is not the production service,
 which is the one the public uses. You cannot choose another service.
 
 {phang}
-o It runs only with py-xcore 0.6.0. py-xcore is a Python library: reusable
+o It runs only with py-xcore 0.7.0. py-xcore is a Python library: reusable
 Python code, installed in the Python that Stata uses.
 
 {phang}
 o Only that library contacts Data360. Stata never does.
 
 {phang}
-o {cmd:stdata360} installs nothing and changes no setting. You install Python
-and the library yourself. See {help stdata360##setup:Setup}.
+o On a Mac, {cmd:stdata360 setup} installs a private Python with py-xcore for
+{cmd:stdata360}, in a folder of its own. {cmd:stdata360} changes things only in
+that folder, and never changes your permanent Python setting. See
+{help stdata360##setup:Setting up Python}.
 
 {phang}
 o One query has been tested: Kenya's total population. See
 {help stdata360##examples:Examples}.
 
 {phang}
-o You need access to the test service and to the library's GitHub repository.
+o You need access to the test service.
 
 {pstd}
 {bf:What to expect.} This version follows py-xcore, which is still in
@@ -66,6 +69,12 @@ not been tested. Please tell us what you try and what fails: see
 
 {marker syntax}{...}
 {title:Syntax}
+
+{pstd}
+Set up a private Python with py-xcore (Mac)
+
+{p 8 17 2}
+{cmd:stdata360 setup}
 
 {pstd}
 Check the setup
@@ -93,7 +102,7 @@ dataflow{p_end}
 {p2colreset}{...}
 {pstd}
 All five options are required. {cmd:stdata360 get} has no other option.
-{cmd:stdata360 check} takes no option.
+{cmd:stdata360 setup} and {cmd:stdata360 check} take no option.
 
 
 {marker description}{...}
@@ -105,9 +114,18 @@ brings one Data360 table into Stata. It does not download anything itself: it
 asks the Python library py-xcore to do it.
 
 {pstd}
+{cmd:stdata360 setup} prepares, on a Mac, a private Python with the tested
+py-xcore, in a folder that {cmd:stdata360} picks. After it has run,
+{cmd:stdata360 check} and {cmd:stdata360 get} use that Python by themselves.
+You never need to type {cmd:python set exec}. See
+{help stdata360##setup:Setting up Python}.
+
+{pstd}
 {cmd:stdata360 check} looks at your setup and reports it: the Stata version,
 the Python that Stata uses and its version, and whether py-xcore is installed
-and is the tested version. It contacts no service and changes nothing. When
+and is the tested version. It contacts no service. The one thing it may
+change is which Python Stata uses in this session: see
+{help stdata360##switch:the automatic switch}. When
 something is missing, it says what was found, what is needed, and the exact
 next command for you to type. It then stops with a return code of its own. A
 return code is the number Stata shows as {cmd:r(#)} when a command stops with
@@ -190,11 +208,103 @@ command accepts any values, but only the Kenya example has been tested.
 
 
 {marker setup}{...}
-{title:Setup, before the first use}
+{title:Setting up Python}
 
 {pstd}
-You do these steps yourself. {cmd:stdata360} installs nothing and changes no
-setting.
+On a Mac, type
+
+{p 12 12 2}
+{stata "stdata360 setup":stdata360 setup}
+
+{pstd}
+and then {stata "stdata360 check":stdata360 check}. When the report ends with
+"The setup is ready", you can download. This is the easiest way, and the
+first one to try.
+
+{pstd}
+{bf:What setup does.} It makes a private Python 3.13 with py-xcore 0.7.0 for
+{cmd:stdata360}. It uses {cmd:uv}, a separate tool that installs Python and
+Python libraries. If your computer has no {cmd:uv} that it can use, setup
+installs one with {cmd:uv}'s official installer, into its own folder, without
+changing your Terminal settings. Then it downloads Python 3.13 and installs
+py-xcore 0.7.0 from the library's release on GitHub, and checks that
+py-xcore loads. It contacts only {cmd:uv}'s installer site, {cmd:uv}'s Python
+downloads, PyPI (for the libraries py-xcore needs) and GitHub. It never
+contacts Data360 and never starts Python in your Stata session.
+
+{pstd}
+{bf:Where.} Everything goes into one folder, {cmd:~/.local/share/stdata360}
+({cmd:~} is your home folder): the environment in {cmd:python}, Python itself
+in {cmd:pythons}, {cmd:uv} in {cmd:uv} if setup installed it, and a log in
+{cmd:setup.log}. Setup writes nothing anywhere else: no shell profile, no
+Stata setting.
+
+{pstd}
+{bf:Size and time.} About 270 MB on disk. The first time, setup downloads
+about 100 to 200 MB and can take a few minutes. Stata shows no progress and
+waits until it is done. Setup removes its download cache at the end.
+
+{pstd}
+{bf:Running it again.} If the private Python is complete and holds the tested
+py-xcore, setup says "already set up" and changes nothing. Otherwise, for
+example after an interrupted run or when a new version of {cmd:stdata360}
+needs another py-xcore, it builds the private Python again from the start.
+
+{pstd}
+{bf:The log.} Setup shows a short summary in Stata. The full record of each
+run is added to {cmd:~/.local/share/stdata360/setup.log}. When setup fails,
+its message names the step that failed and the log.
+
+{pstd}
+{bf:If uv cannot be installed.} Setup shows one line to type in Terminal,
+{cmd:curl -LsSf https://astral.sh/uv/install.sh | sh}, and asks you to type
+{cmd:stdata360 setup} again.
+
+{pstd}
+{bf:To undo.} Delete the folder {cmd:~/.local/share/stdata360}, for example
+in the Finder (Go > Go to Folder). Nothing else needs undoing.
+
+{marker switch}{...}
+{pstd}
+{bf:The automatic switch.} When the private Python is complete,
+{cmd:stdata360 check} and {cmd:stdata360 get} switch Stata to it by
+themselves, before Python starts, for this Stata session only. They show the
+line "Using stdata360's private Python for this session". The switch is never
+permanent: your own Python setting is unchanged in the next session. A
+half-built private Python, left by an interrupted or failed setup, is never
+used. If you want to use another Python with {cmd:stdata360}, delete the
+folder first.
+
+{pstd}
+{bf:When Stata must be restarted.}
+
+{phang}
+o Python cannot be switched once it has started in a Stata session. If
+Python has already started with another Python, {cmd:stdata360 check} and
+{cmd:stdata360 get} stop with code 8370. Restart Stata, then type
+{cmd:stdata360 check}.
+
+{phang}
+o If Python has already started when you run {cmd:stdata360 setup}, setup
+still runs, and ends by asking you to restart Stata before
+{cmd:stdata360 check} or {cmd:stdata360 get}.
+
+{phang}
+o Setup never rebuilds a Python that Stata is using. If Stata already uses the
+private Python in this session, setup stops with code 8370 and changes
+nothing. Restart Stata, then type {cmd:stdata360 setup}.
+
+{phang}
+o After you install {cmd:stdata360} again with
+{cmd:net install stdata360, replace from("<folder or web address>")}. Python
+keeps the file it loaded until Stata closes.
+
+{marker manual}{...}
+{title:If setup is not available or fails}
+
+{pstd}
+{cmd:stdata360 setup} works on a Mac only, for now. On Windows it stops with
+code 8368. There, or when setup fails, set up Python by hand:
 
 {phang}
 1. Choose a Python 3.11 to 3.14. Python 3.13 is the tested version. To see
@@ -202,12 +312,10 @@ which Python Stata uses now, and whether Python has already started in this
 session, type {stata "python query":python query}.
 
 {pmore}
-One way to get a suitable Python, and the tested one, uses {cmd:uv}. {cmd:uv}
-is a separate tool that installs Python and Python libraries. It is not part
-of Stata, and you install it yourself. You type its commands in a terminal:
-the command-line window of your computer, not Stata. The first line below
-makes a Python 3.13 in a new folder of your choice. On macOS, the second line
-is then the path of that Python.
+One way to get a suitable Python, and the tested one, uses {cmd:uv}. You type
+its commands in a terminal: the command-line window of your computer, not
+Stata. The first line below makes a Python 3.13 in a new folder of your
+choice. On macOS, the second line is then the path of that Python.
 
 {p 12 12 2}
 {cmd:uv venv --python 3.13 "<new folder>"}{p_end}
@@ -222,15 +330,13 @@ terminal should be PowerShell. This has not been tried on Windows.
 2. Install the tested py-xcore into that Python. Type the command below in a
 terminal, not in Stata, all on one line. On Windows, use PowerShell: the
 Command Prompt does not understand the single quotes. Replace {cmd:<path to python>} with
-the full path of the Python from step 1. You need access to the library's
-GitHub repository.
+the full path of the Python from step 1.
 
 {p 12 12 2}
-{cmd:uv pip install --python "<path to python>" 'py-xcore @ git+https://github.com/tonyfujs/py-xcore@02d7589659aec550492b39661c94b267f1db6f85'}
+{cmd:uv pip install --python "<path to python>" 'py-xcore @ https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip'}
 
 {pmore}
-The long code at the end is a commit: one exact saved version of the
-library's code. It is the commit this pilot was tested with.
+The address is the zip file of py-xcore's release 0.7.0 on GitHub.
 
 {phang}
 3. Start a new Stata session and point Stata to that Python. Type the line
@@ -246,25 +352,12 @@ each new session.
 "The setup is ready", you can download.
 
 {pstd}
-If Stata already uses a suitable Python that has py-xcore 0.6.0, go straight
-to step 4.
-
-{pstd}
-When Stata must be restarted:
-
-{phang}
-o After you choose another Python, if Python has already started in the
-session. Stata cannot switch Python once Python has started. It answers that
-Python has been initialized. Restart Stata, then type {cmd:python set exec}
-again.
-
-{phang}
-o After you install or change py-xcore.
-
-{phang}
-o After you install {cmd:stdata360} again with
-{cmd:net install stdata360, replace from("<folder or web address>")}. Python
-keeps the file it loaded until Stata closes.
+If Stata already uses a suitable Python that has py-xcore 0.7.0, go straight
+to step 4. If you choose another Python while Python has already started in
+the session, Stata answers that Python has been initialized: restart Stata,
+then type {cmd:python set exec} again. Restart Stata also after you install or
+change py-xcore. On a Mac, a complete private Python from
+{cmd:stdata360 setup} takes precedence: delete its folder to use your own.
 
 
 {marker examples}{...}
@@ -319,15 +412,39 @@ passes. All are text.
 {synopt:{cmd:r(python_version)}}version of the Python that Stata uses{p_end}
 {synopt:{cmd:r(python_exec)}}full path of that Python{p_end}
 {synopt:{cmd:r(pyxcore_version)}}installed version of py-xcore{p_end}
+{synopt:{cmd:r(pyxcore_url)}}address of the zip file the installed py-xcore
+came from; empty when it records none{p_end}
 {synopt:{cmd:r(pyxcore_commit)}}commit that the installed py-xcore records;
 empty when it records none{p_end}
 {synopt:{cmd:r(endpoint)}}address of the Data360 test service; the check
 does not contact it{p_end}
-{synopt:{cmd:r(warning)}}{cmd:commit_unknown} or {cmd:commit_differs} when
-the installed py-xcore 0.6.0 is not known to come from the tested commit;
-empty otherwise{p_end}
+{synopt:{cmd:r(warning)}}{cmd:source_unknown} when the installed py-xcore
+0.7.0 records neither an address nor a commit, {cmd:source_differs} when it
+comes from neither the tested zip nor the tested commit; empty otherwise.
+(Version 0.1.0 used the names {cmd:commit_unknown} and
+{cmd:commit_differs}.){p_end}
 {synopt:{cmd:r(note)}}{cmd:python_untested} when Python is in the supported
 range but is not 3.13; empty otherwise{p_end}
+{synopt:{cmd:r(switched)}}{cmd:1} when this check switched Stata to the
+private Python; {cmd:0} otherwise{p_end}
+{p2colreset}{...}
+
+{pstd}
+{cmd:stdata360 setup} stores the following in {cmd:r()} when the private
+Python is ready:
+
+{synoptset 22}{...}
+{synopt:{cmd:r(status)}}{cmd:ready} (just built) or {cmd:already} (it was
+complete; nothing was changed){p_end}
+{synopt:{cmd:r(home)}}the folder of the private Python{p_end}
+{synopt:{cmd:r(python_exec)}}full path of the private Python{p_end}
+{synopt:{cmd:r(python_version)}}its version{p_end}
+{synopt:{cmd:r(pyxcore_version)}}the py-xcore version in it{p_end}
+{synopt:{cmd:r(log)}}full path of the log{p_end}
+{synopt:{cmd:r(uv)}}the {cmd:uv} program that setup used{p_end}
+{synopt:{cmd:r(restart_needed)}}1 when Python had already started in the
+session, so Stata must be restarted before {cmd:stdata360 check}; 0
+otherwise (a number){p_end}
 {p2colreset}{...}
 
 {pstd}
@@ -361,7 +478,8 @@ do-file, you can read it in {cmd:_rc} after {helpb capture}.
 {synopthdr:Code}
 {synoptline}
 {synopt:{cmd:198}}{cmd:syntax}. The subcommand is missing or is not
-{cmd:check} or {cmd:get}, an option is missing or not valid, a word comes
+{cmd:setup}, {cmd:check} or {cmd:get}, {cmd:setup} or {cmd:check} was given
+a word or an option, an option of {cmd:get} is missing or not valid, a word comes
 before the comma, a value is longer than 5,000 bytes, or the frame name
 is not a valid Stata name or starts with two underscores. This is Stata's
 standard code.{p_end}
@@ -380,7 +498,7 @@ the place you installed it from, and restart Stata.{p_end}
 {synopt:{cmd:8364}}{cmd:pyxcore_missing}. py-xcore is not installed in the
 Python that Stata uses.{p_end}
 {synopt:{cmd:8365}}{cmd:pyxcore_untested}. py-xcore is installed, but it is
-not version 0.6.0.{p_end}
+not version 0.7.0.{p_end}
 {synopt:{cmd:8366}}{cmd:download_failed}. The library reported an error
 while it connected to the service or asked for the data. Its own error type
 and message are shown.{p_end}
@@ -391,6 +509,20 @@ bytes, a text that holds a NUL character (an invisible character with code
 (such as {cmd:_all} or {cmd:str5}), or is repeated, row labels that are not
 plain row numbers, or a copy that failed or came out incomplete. A byte is a unit of computer storage: a plain letter or
 digit takes one byte, a letter with an accent takes two or more.{p_end}
+{synopt:{cmd:8368}}{cmd:setup_unavailable}. {cmd:stdata360 setup} runs on a
+Mac only, for now. The message shows the steps to set up Python by
+hand.{p_end}
+{synopt:{cmd:8369}}{cmd:setup_failed}. {cmd:stdata360 setup} could not finish:
+{cmd:uv} could not be installed (the message shows the one line to type in
+Terminal), a step of the install failed (the message names it), or the
+folder's name holds a character setup cannot use. Details are in
+{cmd:setup.log}. Type {cmd:stdata360 setup} again after fixing the
+cause.{p_end}
+{synopt:{cmd:8370}}{cmd:python_other_started}. Python has already started in
+this Stata session, so Stata cannot switch Python now: {cmd:check} or
+{cmd:get} found another Python running while a private Python is ready, or
+{cmd:setup} found Stata using the private Python it would rebuild. Nothing
+was changed. Restart Stata, then type the command again.{p_end}
 {synopt:{cmd:7102}}Not a planned failure. This is Stata's own code for an
 unexpected Python error. It is a defect. Please
 {help stdata360##problems:report it}.{p_end}
@@ -398,8 +530,10 @@ unexpected Python error. It is a defect. Please
 {p2colreset}{...}
 
 {pstd}
-For codes 8361 to 8365, the message says what was found, what is needed, and
-the exact next command for you to type. See {help stdata360##setup:Setup}.
+For codes 8361 to 8365 and 8368 to 8370, the message says what was found,
+what is needed, and the exact next command for you to type. On a Mac, the
+messages for codes 8361, 8362, 8364 and 8365 start with
+{cmd:stdata360 setup}. See {help stdata360##setup:Setting up Python}.
 
 
 {marker after}{...}
@@ -409,7 +543,10 @@ the exact next command for you to type. See {help stdata360##setup:Setup}.
 Nothing. After any failure there is no new frame and no partly filled frame.
 Your current data, your current frame, your other frames and your settings
 are as they were before the command. This also holds for code 7102. You can
-correct the problem and run the command again.
+correct the problem and run the command again. One exception: if
+{cmd:stdata360 check} or {cmd:stdata360 get} switched Stata to the private
+Python before the failure, that switch stays for the rest of the session (see
+{help stdata360##switch:the automatic switch}).
 
 
 {marker limits}{...}
@@ -437,7 +574,11 @@ o No other option. There is no end period, no {cmd:replace}, and no choice of
 service.
 
 {phang}
-o The test service only, and py-xcore 0.6.0 only.
+o The test service only, and py-xcore 0.7.0 only.
+
+{phang}
+o {cmd:stdata360 setup} on a Mac only. There is no option to remove the
+private Python: delete its folder.
 
 
 {marker versions}{...}
@@ -449,10 +590,11 @@ Tested. The pilot has run with exactly this combination:
 {synoptset 12}{...}
 {synopt:Stata}StataNow 19.5 MP (build of 3 June 2026) on macOS, Apple
 Silicon{p_end}
-{synopt:Python}Python 3.13.13, in a {cmd:uv} environment{p_end}
-{synopt:Library}py-xcore 0.6.0, at commit
-{cmd:02d7589659aec550492b39661c94b267f1db6f85}, installed from
-{cmd:github.com/tonyfujs/py-xcore}{p_end}
+{synopt:Python}Python 3.13.13, in a {cmd:uv} environment; and Python
+3.13.14, installed by {cmd:stdata360 setup} with {cmd:uv} 0.12.0{p_end}
+{synopt:Library}py-xcore 0.7.0, installed from its release zip
+{cmd:github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip} (commit
+{cmd:259d334}){p_end}
 {synopt:With}pysdmx 1.23.0, pandas 3.1.2, pyarrow 25.0.1, numpy 2.5.5 and
 httpx 0.29.0, the libraries py-xcore uses. Other versions may return the
 table differently.{p_end}
@@ -473,8 +615,13 @@ o Stata editions other than MP.
 o Windows and Linux.
 
 {phang}
-o Python 3.11, 3.12 and 3.14. They are inside the range the library
-declares, but they have not been run.
+o Python 3.11, 3.12 and 3.14. They are inside the supported range, but
+{cmd:stdata360} has not run with them. py-xcore 0.7.0 installs on 3.14; on
+3.15 one of its libraries does not install yet.
+
+{phang}
+o {cmd:stdata360 setup} on an Intel Mac, and behind a proxy or a company
+network.
 
 {phang}
 o Python from Anaconda or from the operating system.
@@ -503,11 +650,11 @@ take them. For each one it uses a placeholder: a stand-in value that a later
 version may change.
 
 {phang}
-1. Which Python release of the library users will install. Placeholder: the
-tested commit of py-xcore 0.6.0, installed from
-{cmd:github.com/tonyfujs/py-xcore}. The library's own description names
-{cmd:WB-DECIS/py-xcore} as its home. Which of the two is the release source
-is part of this decision.
+1. Which Python release of the library users will install. Partly settled:
+py-xcore now has public release tags, and {cmd:stdata360 setup} installs the
+zip of release 0.7.0 from {cmd:github.com/tonyfujs/py-xcore}. The library is
+not on PyPI. The library's own description names {cmd:WB-DECIS/py-xcore} as
+its home; which of the two is the release source is still open.
 
 {phang}
 2. The settings of the production service. Placeholder: the address of the

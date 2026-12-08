@@ -12,8 +12,8 @@ assert inlist("`pilot_scenario'", "main", "errors", "compare")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
-local expected_command "0.1.0"
-local expected_pyxcore "0.6.0"
+local expected_command "0.2.0"
+local expected_pyxcore "0.7.0"
 local expected_endpoint "https://idpms-qa.worldbank.org/disseminate/sdmx"
 local code_syntax 198
 local code_frame_exists 110
@@ -348,7 +348,7 @@ if "`pilot_scenario'" == "main" {
     assert _rc == `code_syntax'
     pilot_capture `"`message'"' stdata360
     assert r(rc) == `code_syntax'
-    pilot_assert_message `"`message'"' "stdata360: type stdata360 check or stdata360 get."
+    pilot_assert_message `"`message'"' "stdata360: type stdata360 setup, stdata360 check or stdata360 get."
     python: _pilot_stub.assert_calls(clients=0, requests=0, closed=0)
     pilot_assert_state before
 
@@ -367,7 +367,7 @@ if "`pilot_scenario'" == "main" {
     // with the check's own code and message. No other release exists, so the
     // test replaces the handoff's version reader for these two calls.
     python: _pilot_reader = stdata360_handoff.read_pyxcore_install
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.5.0", "abc")
+    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.5.0", "abc", "")
     pilot_get text `"`message'"' , `kenya' frame(pilot_other)
     assert r(rc) == `code_frame_exists'
     pilot_get text `"`message'"' , `kenya' frame(untested)

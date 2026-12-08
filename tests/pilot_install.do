@@ -34,26 +34,26 @@ program define pilot_installed_settings, rclass
     program drop stdata360_settings
 end
 
-// The install command in the help text must name the source address and the
-// commit that the installed command holds, and the help must name no other.
-// Spaces and line breaks are removed first, because the long command wraps.
+// The install command in the help text must name the release zip that the
+// installed command holds, and the help must name no other py-xcore address:
+// no git address, no other release and no full commit. Spaces and line breaks
+// are removed first, because the long command wraps.
 program define pilot_assert_help_pin
     version 16
-    syntax , text(string) source(string) commit(string)
+    syntax , text(string) archive(string)
     tempname help rest
     scalar `help' = subinstr(fileread(`"`text'"'), char(13), "", .)
     scalar `help' = subinstr(subinstr(`help', char(10), "", .), " ", "", .)
-    if !ustrregexm(`help', "'py-xcore@git\+([^@']+)@([0-9a-f]+)'") {
+    if !ustrregexm(`help', "'py-xcore@(https://[^']+)'") {
         pilot_fail help_install_command_missing
     }
-    local found_source = ustrregexs(1)
-    local found_commit = ustrregexs(2)
-    if `"`found_source'"' != `"`source'"' pilot_fail help_source_differs
-    if "`found_commit'" != "`commit'" pilot_fail help_commit_differs
-    scalar `rest' = subinstr(`help', "`commit'", "", .)
-    if ustrregexm(`rest', "[0-9a-f]{40}") pilot_fail help_names_another_commit
-    scalar `rest' = subinstr(`help', `"git+`source'@`commit'"', "", .)
-    if strpos(`rest', "git+") pilot_fail help_names_another_source
+    local found_archive = ustrregexs(1)
+    if `"`found_archive'"' != `"`archive'"' pilot_fail help_archive_differs
+    if strpos(`help', "git+") pilot_fail help_names_a_git_source
+    // The tested address may also be written without "https://".
+    scalar `rest' = subinstr(`help', subinstr(`"`archive'"', "https://", "", 1), "", .)
+    if strpos(`rest', "archive/refs/tags") pilot_fail help_names_another_release
+    if ustrregexm(`rest', "[0-9a-f]{40}") pilot_fail help_names_a_full_commit
 end
 
 // ---- Self-test: the runner must report a failing do-file as a failure ----
@@ -81,6 +81,19 @@ assert `"`installed_before'"' == ""
 // ---- 2. Clean install: all three files resolve inside the install folder ----
 net install stdata360, from(`"`pilot_source'"')
 pilot_assert_installed, plus(`"`pilot_plus'"')
+// Exactly the three package files, and no setup script: net install does not
+// copy .sh files, so the command writes the script itself (plan F8, R14).
+// (pilot_assert_installed above found those three where they belong.)
+local installed_s : dir `"`pilot_plus'/s"' files "stdata360*"
+local installed_py : dir `"`pilot_plus'/py"' files "stdata360*"
+assert `: word count `installed_s'' == 2
+assert `: word count `installed_py'' == 1
+local installed_sh : dir `"`pilot_plus'"' files "*.sh"
+assert `"`installed_sh'"' == ""
+local installed_sh : dir `"`pilot_plus'/s"' files "*.sh"
+assert `"`installed_sh'"' == ""
+capture findfile stdata360_setup.sh
+assert _rc == 601
 
 local installed_ado `"`pilot_plus'/s/stdata360.ado"'
 local installed_sthlp `"`pilot_plus'/s/stdata360.sthlp"'
@@ -123,7 +136,8 @@ local help_wide `"`pilot_work'/help_wide.txt"'
 translate `"`found_help'"' `"`help_wide'"', translator(smcl2txt) linesize(255) replace
 confirm file `"`help_wide'"'
 
-// Both subcommands, with the full syntax of get.
+// The three subcommands, with the full syntax of get.
+pilot_assert_message `"`help_text'"' "stdata360 setup"
 pilot_assert_message `"`help_text'"' "stdata360 check"
 pilot_assert_message `"`help_text'"' "stdata360 get, agency(string) dataflow(string) key(string) start(string) frame(name)"
 
@@ -143,9 +157,12 @@ local code_pyxcore_missing 8364
 local code_pyxcore_untested 8365
 local code_download_failed 8366
 local code_transfer_failed 8367
+local code_setup_unavailable 8368
+local code_setup_failed 8369
+local code_python_other_started 8370
 foreach failure in syntax frame_exists python_unavailable python_unsupported ///
     handoff_unavailable pyxcore_missing pyxcore_untested download_failed ///
-    transfer_failed {
+    transfer_failed setup_unavailable setup_failed python_other_started {
     pilot_assert_message `"`help_text'"' "`code_`failure'' `failure'"
 }
 pilot_assert_message `"`help_text'"' "7102"
@@ -153,7 +170,11 @@ pilot_assert_message `"`help_text'"' "2045"
 
 // The pilot notice, the tested versions and the not-verified list.
 foreach phrase in "not a release" "test service" "StataNow 19.5 MP" ///
-    "3 June 2026" "macOS" "Apple Silicon" "Python 3.13.13" "py-xcore 0.6.0" ///
+    "3 June 2026" "macOS" "Apple Silicon" "Python 3.13.13" "py-xcore 0.7.0" ///
+    "Python 3.13.14" "uv 0.12.0" "259d334" "Setting up Python" ///
+    "~/.local/share/stdata360" "270 MB" "already set up" "setup.log" ///
+    "If setup is not available or fails" "source_unknown" "source_differs" ///
+    "r(pyxcore_url)" "r(restart_needed)" "delete the folder" "for this Stata session only" ///
     "Not verified" "Stata 16, 17, 18" "other than MP" "Windows and Linux" ///
     "Python 3.11, 3.12 and 3.14" "Anaconda" "production service" "Break" ///
     "Open decisions" "placeholder" "GPID-WB/stdata360" {
@@ -163,16 +184,15 @@ foreach phrase in "not a release" "test service" "StataNow 19.5 MP" ///
 // The pinned install command and the service address are the ones that the
 // installed command holds in stdata360_settings.
 pilot_installed_settings, ado(`"`installed_ado'"') copy(`"`pilot_work'/installed_settings.do"')
-local settings_source `"`r(pyxcore_source)'"'
-local settings_commit "`r(pyxcore_commit)'"
+local settings_archive `"`r(pyxcore_archive)'"'
 local settings_endpoint `"`r(endpoint)'"'
 local settings_pyxcore "`r(pyxcore_version)'"
-assert `"`settings_source'"' != "" & "`settings_commit'" != ""
+assert `"`settings_archive'"' != ""
 assert `"`settings_endpoint'"' != "" & "`settings_pyxcore'" != ""
 capture stdata360_settings
 assert _rc == 199
-pilot_assert_help_pin, text(`"`help_wide'"') source(`"`settings_source'"') commit("`settings_commit'")
-local install_command `"uv pip install --python "<path to python>" 'py-xcore @ git+`settings_source'@`settings_commit''"'
+pilot_assert_help_pin, text(`"`help_wide'"') archive(`"`settings_archive'"')
+local install_command `"uv pip install --python "<path to python>" 'py-xcore @ `settings_archive''"'
 pilot_assert_message `"`help_wide'"' `"`install_command'"'
 pilot_assert_message `"`help_wide'"' `"`settings_endpoint'"'
 pilot_assert_message `"`help_wide'"' "py-xcore `settings_pyxcore'"

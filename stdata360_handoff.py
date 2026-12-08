@@ -2,8 +2,8 @@
 
 The Stata command calls the functions in this file. The file only asks the
 installed py-xcore library and passes results to Stata. It contacts no service
-itself, installs nothing and holds no Data360 rule (``stdata360 setup``, in the
-ado-file, is the part that installs).
+itself, installs no software and holds no Data360 rule (``stdata360 setup``, in
+the ado-file, is the part that installs).
 
 Stata and this file talk through Stata locals, read and written with Stata's
 Python tools (``sfi``). ``sfi`` exists only inside Stata, so it is imported
