@@ -104,8 +104,8 @@ class Session:
 
     ``home`` is the session's ``STDATA360_HOME``, relative to the case folder;
     empty means ``<session>/home``. ``private`` asks the runner to build a
-    stand-in private Python there first: ``ready`` (complete) or ``unready``
-    (no ready file). ``environment`` adds settings to the session's
+    stand-in private Python there first: ``ready`` (complete), ``unready``
+    (no ready file) or ``ready-no-exec`` (ready file, but no ``bin/python``). ``environment`` adds settings to the session's
     environment.
     """
 
@@ -258,7 +258,8 @@ def write_standin_uv(ctx: Context, folder: Path) -> Path:
     ``venv --help`` mentions ``--managed-python``; ``venv <env>`` builds the
     stand-in private Python of links (without the ready file, which the setup
     script writes); ``pip install`` does nothing. With ``STANDIN_MODE=verify_fail``
-    the Python it builds cannot answer, so the script's verification fails.
+    the Python it builds cannot answer, so the script's verification fails;
+    with ``STANDIN_MODE=pip_fail`` the install step fails.
     Each call is recorded in ``uv-calls.log`` next to the program.
     """
     source = tested_environment(ctx)
@@ -284,7 +285,7 @@ def write_standin_uv(ctx: Context, folder: Path) -> Path:
         f'        cp {shlex.quote(str(source / "pyvenv.cfg"))} "$last/pyvenv.cfg"',
         f'        ln -s {shlex.quote(str(source / "lib"))} "$last/lib"',
         "        ;;",
-        "    pip) ;;",
+        '    pip) if [ "${STANDIN_MODE:-}" = "pip_fail" ] && [ "${2:-}" = "install" ]; then exit 1; fi ;;',
         "esac",
         "exit 0",
     ]
@@ -295,13 +296,14 @@ def write_standin_uv(ctx: Context, folder: Path) -> Path:
 
 
 def tested_python_intact(ctx: Context, expected: dict[str, str]) -> Outcome | None:
-    """After a case: the tested Python and its py-xcore must still be in place."""
+    """After a case: the tested Python and all its libraries must still be in place."""
     if not expected:
         return None
     found = python_packages(ctx.python)
-    passed = Path(ctx.python).exists() and found.get("py-xcore") == expected.get("py-xcore")
+    passed = Path(ctx.python).exists() and found == expected
     return Outcome("tested-python-intact", passed,
-                   f"tested Python present with py-xcore {found.get('py-xcore', '?')}")
+                   f"tested Python present with py-xcore {found.get('py-xcore', '?')}"
+                   + ("" if found == expected else f"; libraries differ: {found}"))
 
 
 def write_wrapper(ctx: Context, session: Session, folder: Path, home: Path) -> Path:
@@ -352,7 +354,10 @@ def run_session(ctx: Context, case_name: str, session: Session) -> Outcome:
     try:
         check_home(home, ctx.run_dir)
         if session.private and not (home / "python").exists():
-            build_private_python(ctx, home, ready=session.private == "ready")
+            private = build_private_python(ctx, home,
+                                           ready=session.private in ("ready", "ready-no-exec"))
+            if session.private == "ready-no-exec":
+                (private / "bin" / "python").unlink()
         wrapper = write_wrapper(ctx, session, folder, home)
     except (OSError, ValueError) as error:
         say(f"[{name}] FAILURE: {error}")
@@ -418,6 +423,28 @@ def real_install_files(record: dict[str, str]) -> list[str]:
                 status = path.stat()
                 found.append(f"{path} size={status.st_size} mtime={status.st_mtime_ns}")
     return found
+
+
+def top_state(folder: Path, depth: int = 2) -> list[str]:
+    """Names, sizes and times of the entries in the top ``depth`` levels of
+    ``folder`` (links not followed). Enough to see that setup did not run there,
+    without walking a full Python of tens of thousands of files, whose deeper
+    folders the owner's own work may change during a run."""
+    if not folder.exists():
+        return []
+    state = []
+    level = [folder]
+    for _ in range(depth):
+        below = []
+        for parent in level:
+            if parent.is_symlink() or not parent.is_dir():
+                continue
+            for path in sorted(parent.iterdir()):
+                status = path.lstat()
+                state.append(f"{path.relative_to(folder)} {status.st_size} {status.st_mtime_ns}")
+                below.append(path)
+        level = below
+    return state
 
 
 def tree_state(folder: Path) -> list[str]:
@@ -559,13 +586,24 @@ def setup_offline_case(ctx: Context) -> list[Outcome]:
     folder = ctx.run_dir / "setup-offline"
     try:
         standin = write_standin_uv(ctx, folder)
+        # A second stand-in, in a folder whose name has spaces, for the run
+        # with spaces in every path (its uv calls are counted on their own).
+        standin_spaces = write_standin_uv(ctx, folder / "stand-in with spaces")
     except (OSError, ValueError) as error:
         say(f"[setup-offline] FAILURE: {error}")
         return [Outcome("setup-offline/stand-in", False, str(error))]
     with_uv = {"STDATA360_SETUP_PATH": f"{standin}:{SYSTEM_PATH}"}
     calls = {"uv_calls": str(standin / "uv-calls.log")}
+    with_uv_spaces = {"STDATA360_SETUP_PATH": f"{standin_spaces}:{SYSTEM_PATH}"}
+    calls_spaces = {"uv_calls": str(standin_spaces / "uv-calls.log")}
+    guards = {"system_path": SYSTEM_PATH, "standin": str(standin)}
     return run_sessions(ctx, "setup-offline", [
         Session("main", "pilot_setup.do", "main", environment=with_uv, values=calls),
+        Session("main-spaces", "pilot_setup.do", "main", environment=with_uv_spaces,
+                values=calls_spaces, home="main spaces/home with spaces"),
+        # Setup refuses folders it did not make, a second setup, another
+        # system and a failed install, with the right message each time.
+        Session("guards", "pilot_setup.do", "guards", environment=with_uv, values=guards),
         Session("python-started", "pilot_setup.do", "python_started", environment=with_uv),
         Session("uv-unavailable", "pilot_setup.do", "uv_unavailable",
                 environment={"STDATA360_SETUP_PATH": SYSTEM_PATH, **NO_NETWORK}),
@@ -580,9 +618,18 @@ def setup_offline_case(ctx: Context) -> list[Outcome]:
 @case("switch")
 def switch_case(ctx: Context) -> list[Outcome]:
     """The automatic switch to a complete private Python, and when it must not happen."""
+    fake_home = ctx.run_dir / "switch" / "default-home" / "fake home"
     return run_sessions(ctx, "switch", [
         Session("private-used", "pilot_switch.do", "private_used", python="unsupported",
                 private="ready"),
+        Session("private-used-spaces", "pilot_switch.do", "private_used", python="unsupported",
+                private="ready", home="private used spaces/home with spaces"),
+        # STDATA360_HOME empty: the default folder under HOME, which ends in "/".
+        Session("default-home", "pilot_switch.do", "default_home", python="unsupported",
+                private="ready", home="default-home/fake home/.local/share/stdata360",
+                environment={"STDATA360_HOME": "", "HOME": f"{fake_home}/"}),
+        Session("no-exec", "pilot_switch.do", "no_exec", python="unsupported",
+                private="ready-no-exec"),
         Session("other-started", "pilot_switch.do", "other_started", python="unsupported",
                 private="ready"),
         Session("no-private", "pilot_switch.do", "no_private", python="unsupported"),
@@ -619,6 +666,10 @@ def setup_live_case(ctx: Context) -> list[Outcome]:
         Session("setup", "pilot_setup_live.do", "setup", python="default", home=home),
         Session("use", "pilot_setup_live.do", "use", python="default", home=home),
         Session("again", "pilot_setup_live.do", "again", python="default", home=home),
+        # No uv can be found: setup installs its own with uv's installer.
+        Session("installer", "pilot_setup_live.do", "setup", python="default",
+                home="home-installer", environment={"STDATA360_SETUP_PATH": SYSTEM_PATH},
+                values={"expect_uv": "installed"}),
     ])
     folder = ctx.run_dir / "setup-live" / home
     size = sum(path.lstat().st_size for path in folder.rglob("*")) if folder.is_dir() else 0
@@ -769,11 +820,21 @@ def main(arguments: list[str] | None = None) -> int:
 
     before = record_environment(ctx, "environment-before")
     files_before = real_install_files(before)
-    real_home_before = tree_state(REAL_HOME)
+    real_home_before = top_state(REAL_HOME)
     expected_packages = python_packages(ctx.python)
-    if "error" in expected_packages:
-        expected_packages = {}
     outcomes: list[Outcome] = []
+    if "error" in expected_packages or not expected_packages.get("py-xcore"):
+        outcomes.append(Outcome("environment/tested-python-readable", False,
+                                f"the tested Python's libraries could not be read: "
+                                f"{expected_packages}"))
+        expected_packages = {}
+    # Every file of the tested environment (C3), not only its py-xcore: a
+    # stand-in private Python links to its lib folder.
+    try:
+        venv_folder: Path | None = tested_environment(ctx)
+    except ValueError:
+        venv_folder = None
+    venv_before = tree_state(venv_folder) if venv_folder else []
     skipped: list[str] = []
     for name in requested:
         if name in LIVE_CASES and not ctx.live:
@@ -804,8 +865,15 @@ def main(arguments: list[str] | None = None) -> int:
     outcomes.append(Outcome("environment/real-install-untouched", files_before == files_after,
                             f"{len(files_before)} {PACKAGE} file(s) in the user's real install "
                             f"and personal folders before, {len(files_after)} after"))
+    if venv_folder:
+        venv_after = tree_state(venv_folder)
+        changed = sorted(set(venv_before) ^ set(venv_after))
+        outcomes.append(Outcome("environment/tested-venv-unchanged", venv_after == venv_before,
+                                f"{venv_folder}: {len(venv_before)} entries, "
+                                f"{len(changed)} differ" + (f", first: {changed[0]}"
+                                                            if changed else "")))
     outcomes.append(Outcome("environment/real-private-python-untouched",
-                            tree_state(REAL_HOME) == real_home_before,
+                            top_state(REAL_HOME) == real_home_before,
                             f"{REAL_HOME} is unchanged ({len(real_home_before)} entries)"))
 
     environment = {

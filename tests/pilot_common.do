@@ -148,29 +148,14 @@ end
 // Define, at the top level, copies of programs that are private to the
 // installed ado-file, so that a test can call them directly. Their lines are
 // copied from the installed file into a file of their own and run from there.
-// Mata functions in an ado-file are private to it too, so with the option
-// mata the file's Mata blocks are copied as well. String scalars hold the
-// text, not macros, because the ado-file is full of quotes. The caller drops
-// the programs (and the Mata functions) when done.
+// String scalars hold the text, not macros, because the ado-file is full of
+// quotes. The caller drops the programs when done.
 program define pilot_installed_programs
     version 16
-    syntax , ado(string) copy(string) names(string) [mata]
+    syntax , ado(string) copy(string) names(string)
     tempname text start length part written
     scalar `text' = char(10) + subinstr(fileread(`"`ado'"'), char(13), "", .)
     scalar `written' = ""
-    if "`mata'" != "" {
-        scalar `part' = `text'
-        scalar `start' = strpos(`part', char(10) + "mata:" + char(10))
-        while `start' {
-            scalar `part' = substr(`part', `start' + 1, .)
-            scalar `length' = strpos(`part', char(10) + "end" + char(10))
-            if `length' == 0 pilot_fail mata_block_not_closed
-            scalar `written' = `written' + substr(`part', 1, `length' + 4)
-            scalar `part' = substr(`part', `length' + 1, .)
-            scalar `start' = strpos(`part', char(10) + "mata:" + char(10))
-        }
-        if `written' == "" pilot_fail mata_block_not_found
-    }
     foreach name of local names {
         scalar `start' = strpos(`text', char(10) + "program define `name'" + char(10))
         if `start' == 0 scalar `start' = strpos(`text', char(10) + "program define `name',")

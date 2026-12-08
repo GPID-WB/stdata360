@@ -81,6 +81,8 @@ program define stdata360_settings, rclass
     return local private_python "3.13"
     return local home_default ".local/share/stdata360"
     return local uv_installer "https://astral.sh/uv/install.sh"
+    // Fixed name: the setup script (stdata360_setup.sh and its copy below)
+    // and the tests repeat it. Change it in all of them, or not at all.
     return local ready_file "stdata360-ready"
     // Is this a Mac? Stata opened from the Dock says c(os) is MacOSX; Stata
     // started in a terminal or in batch mode says Unix, and its machine type
@@ -303,7 +305,8 @@ program define stdata360_setup, rclass
     stdata360_private_python
     if "`r(unsafe)'" == "1" {
         display as error "stdata360: setup cannot use its folder, because the folder's name holds a"
-        display as error "  double quote, a dollar sign, a backtick, a backslash or a line break."
+        display as error "  double quote, a dollar sign, a backtick, a backslash or a line break,"
+        display as error "  or is not a full path (one that starts with /)."
         display as error "  The folder is ~/.local/share/stdata360, or STDATA360_HOME when that is set."
         display as error "  Nothing was changed."
         stdata360_fail setup_failed
@@ -325,7 +328,8 @@ program define stdata360_setup, rclass
         local current `"`r(execpath)'"'
         local current_version `"`r(version)'"'
     }
-    if `started' & `"`current'"' == `"`private_path'"' {
+    // Any Python inside setup's folder counts, whatever its spelling there.
+    if `started' & (`"`current'"' == `"`private_path'"' | strpos(`"`current'"', `"`home'/"') == 1) {
         stdata360_guidance python_other_started `"`current_version'"' ///
             `"`current'"' 1 `"`private_path'"' setup
         stdata360_fail python_other_started
@@ -408,6 +412,8 @@ program define stdata360_setup, rclass
         display as error "  What to do:"
         display as error "    1. In Terminal, not in Stata, type this one line:"
         display as error `"           curl -LsSf `uv_installer' | sh"'
+        display as error "       This is uv's standard installer. It puts uv in its usual place and"
+        display as error "       may add a line to your Terminal startup file; setup itself does not."
         display as error "    2. Then type in Stata:"
         display as error "           stdata360 setup"
         display as error `"  Details are in the log: `log'"'
@@ -420,12 +426,30 @@ program define stdata360_setup, rclass
         local step_folder   "creating the folder"
         local step_log      "writing the log"
         local step_arguments "reading its arguments"
+        local step_cache    "creating its download folder"
+        local step_busy     "starting: another stdata360 setup is running in this folder"
+        local step_not_ours "starting: its folder holds files that setup did not make"
         local what "`step_`s_step''"
         if "`what'" == "" local what "step `s_step'"
         display as error "stdata360: setup failed while `what'."
-        display as error `"  Details are in the log: `log'"'
-        display as error "  Type stdata360 setup again to retry. It starts over and builds the"
-        display as error "  private Python again."
+        if "`s_step'" == "busy" {
+            display as error `"  If no other setup is running, delete the folder `home'/setup.lock,"'
+            display as error "  then type stdata360 setup again."
+        }
+        if "`s_step'" == "not_ours" {
+            display as error `"  `home'/python or `home'/cache is not setup's own. Setup deleted nothing."'
+            display as error "  Move those files, or set STDATA360_HOME to a folder used only by stdata360."
+        }
+        if inlist("`s_step'", "folder", "log", "arguments") {
+            display as error `"  No log could be written in `home'."'
+        }
+        else {
+            display as error `"  Details are in the log: `log'"'
+        }
+        if !inlist("`s_step'", "busy", "not_ours") {
+            display as error "  Type stdata360 setup again to retry. It starts over and builds the"
+            display as error "  private Python again."
+        }
     }
     else {
         display as error `"stdata360: setup ended with an unknown result (`s_status')."'
@@ -460,6 +484,10 @@ program define stdata360_guidance
     stdata360_private_python
     local home "its own folder"
     if "`r(unsafe)'" != "1" & `"`r(home)'"' != "" local home `"`r(home)'"'
+    // Is the Python that failed stdata360's own private Python, already
+    // started? Then setup must rebuild it, and only after a restart: setup
+    // never rebuilds a Python that Stata is using.
+    local private_running = "`started'" == "1" & `"`r(exec)'"' != "" & `"`pyexec'"' == `"`r(exec)'"'
     if `easiest' {
         if "`started'" == "1" local after "Then restart Stata and type stdata360 check."
         else local after "Then type stdata360 check."
@@ -539,16 +567,26 @@ program define stdata360_guidance
             display as error "  Needed:  py-xcore `pyxcore_version'. It is the only version this pilot runs with."
         }
         display as error "  What to do:"
-        stdata360_guidance_easiest `easiest' `"`after'"' `pyxcore_version'
-        display as error "    1. In a terminal, not in Stata (on Windows, in PowerShell), install the"
-        display as error "       tested version into that Python:"
-        display as error `"           `manual_install'"'
-        display as error "    2. Restart Stata, then type:"
-        display as error "           stdata360 check"
-        display as error "  If py-xcore `pyxcore_version' is in another Python, restart Stata and point Stata to it:"
-        display as error `"           python set exec "<full path to that python>""'
-        display as error "  Stata must be restarted for that, because Python has already started in"
-        display as error "  this session."
+        if `private_running' {
+            display as error "    1. Restart Stata, then type:"
+            display as error "           stdata360 setup"
+            display as error "       It builds stdata360's private Python again, with py-xcore `pyxcore_version'."
+            display as error "       Setup cannot do this while Stata uses that Python, so restart first."
+            display as error "    2. Then type:"
+            display as error "           stdata360 check"
+        }
+        else {
+            stdata360_guidance_easiest `easiest' `"`after'"' `pyxcore_version'
+            display as error "    1. In a terminal, not in Stata (on Windows, in PowerShell), install the"
+            display as error "       tested version into that Python:"
+            display as error `"           `manual_install'"'
+            display as error "    2. Restart Stata, then type:"
+            display as error "           stdata360 check"
+            display as error "  If py-xcore `pyxcore_version' is in another Python, restart Stata and point Stata to it:"
+            display as error `"           python set exec "<full path to that python>""'
+            display as error "  Stata must be restarted for that, because Python has already started in"
+            display as error "  this session."
+        }
     }
     else if "`failure'" == "python_other_started" & "`form'" == "setup" {
         display as error "stdata360: Stata is using stdata360's private Python. Restart Stata, then"
@@ -727,7 +765,8 @@ end
 // Where stdata360's private Python is. Returns:
 //   r(home)    the folder: $STDATA360_HOME if set, else ~/.local/share/stdata360
 //              (without a trailing slash); empty if neither can be found
-//   r(path)    <home>/python/bin/python, whether or not it exists
+//   r(path)    <home>/python/bin/python, whether or not it exists; empty
+//              when r(home) is empty or r(unsafe) is 1
 //   r(exec)    the same path, but only when that file and the ready file both
 //              exist, on a Mac, in a folder whose name is safe; otherwise empty.
 //              A half-built folder has no ready file, so it is never used.
@@ -743,8 +782,15 @@ program define stdata360_private_python, rclass
     local mac = r(mac)
     local env_home : environment STDATA360_HOME
     local env_user : environment HOME
-    mata: st_local("home", stdata360_home(st_local("env_home"), st_local("env_user"), st_local("home_default")))
-    mata: st_local("unsafe", strofreal(stdata360_unsafe(st_local("home"))))
+    // One-line Mata statements, not Mata functions: a function defined in an
+    // ado-file is lost after "mata clear", while the programs stay loaded.
+    // The folder: STDATA360_HOME, else HOME/<home_default>, no trailing "/".
+    // Not a full path (one that starts with /) counts as unsafe too.
+    mata: st_local("env_user", ustrregexra(st_local("env_user"), "(?<=.)/+\z", ""))
+    mata: st_local("home", st_local("env_home") != "" ? st_local("env_home") : (st_local("env_user") == "" ? "" : st_local("env_user") + "/" + st_local("home_default")))
+    mata: st_local("home", ustrregexra(st_local("home"), "(?<=.)/+\z", ""))
+    // Refused: double quote, dollar sign, backtick, backslash, line breaks.
+    mata: st_local("unsafe", strofreal(st_local("home") != "" & (any(strpos(st_local("home"), (char(34), char(36), char(96), char(92), char(10), char(13)))) | substr(st_local("home"), 1, 1) != "/")))
     local path
     local exec
     if `"`macval(home)'"' != "" & !`unsafe' {
@@ -761,34 +807,6 @@ program define stdata360_private_python, rclass
     return local exec `"`exec'"'
     return local path `"`path'"'
     return local home `"`macval(home)'"'
-end
-
-mata:
-string scalar stdata360_home(string scalar env_home, string scalar env_user,
-    string scalar home_default)
-{
-    string scalar home
-    home = env_home
-    if (home == "") {
-        if (env_user == "") return("")
-        home = env_user + "/" + home_default
-    }
-    while (strlen(home) > 1 & substr(home, -1, 1) == "/") {
-        home = substr(home, 1, strlen(home) - 1)
-    }
-    return(home)
-}
-
-real scalar stdata360_unsafe(string scalar home)
-{
-    real scalar i
-    string rowvector refused
-    refused = (char(34), char(36), char(96), char(92), char(10), char(13))
-    for (i = 1; i <= cols(refused); i++) {
-        if (strpos(home, refused[i])) return(1)
-    }
-    return(0)
-}
 end
 
 * ---- 9. The setup script (Mac) ----------------------------------------------
@@ -827,7 +845,10 @@ program define stdata360_setup_script
     file write `fh' `"# temporary name and renamed at the end. The script always exits 0, because"' _n
     file write `fh' `"# Stata's shell command does not report an exit status."' _n
     file write `fh' `"# Everything is written inside <home>; no shell profile and no Stata setting"' _n
-    file write `fh' `"# is changed. Contacts: uv's installer site (only when no usable uv is found),"' _n
+    file write `fh' `"# is changed. Setup deletes only what it made: <home>/python only when it holds"' _n
+    file write `fh' `"# a Python environment (or is a link or empty), and <home>/cache only when it"' _n
+    file write `fh' `"# holds setup's own marker file. A lock folder, <home>/setup.lock, stops a"' _n
+    file write `fh' `"# second setup from running in the same folder at the same time. Contacts: uv's installer site (only when no usable uv is found),"' _n
     file write `fh' `"# uv's Python downloads, PyPI and the py-xcore address."' _n
     file write `fh' `""' _n
     file write `fh' `"set -u"' _n
@@ -840,12 +861,15 @@ program define stdata360_setup_script
     file write `fh' `"installer_url=\${6:-}"' _n
     file write `fh' `""' _n
     file write `fh' `"# Stata opened from the Dock does not get Terminal's PATH, so the places where"' _n
-    file write `fh' `"# uv usually lives are listed here. STDATA360_SETUP_PATH replaces the list; the"' _n
-    file write `fh' `"# tests use it to hide the uv of the computer they run on."' _n
+    file write `fh' `"# uv usually lives are listed here. For tests only: STDATA360_SETUP_PATH, when"' _n
+    file write `fh' `"# set and not empty, replaces this whole PATH (it must still hold the system"' _n
+    file write `fh' `"# folders), so the tests can hide the uv of the computer they run on. An empty"' _n
+    file write `fh' `"# value is ignored."' _n
     file write `fh' `"PATH=\${STDATA360_SETUP_PATH:-/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:\${HOME:-/nonexistent}/.local/bin:\${HOME:-/nonexistent}/.cargo/bin}"' _n
     file write `fh' `"export PATH"' _n
     file write `fh' `""' _n
     file write `fh' `"log="""' _n
+    file write `fh' `"locked=0"' _n
     file write `fh' `"uv="""' _n
     file write `fh' `"python_exec="""' _n
     file write `fh' `"found_python="""' _n
@@ -853,11 +877,10 @@ program define stdata360_setup_script
     file write `fh' `""' _n
     file write `fh' `"# finish <status> [<step>]: write the status file and stop. Always exit 0."' _n
     file write `fh' `"finish() {"' _n
-    file write `fh' `"    case "\$1" in"' _n
-    file write `fh' `"        failed|uv_unavailable)"' _n
-    file write `fh' `"            if [ -n "\$home" ]; then rm -rf -- "\$home/cache"; fi"' _n
-    file write `fh' `"            ;;"' _n
-    file write `fh' `"    esac"' _n
+    file write `fh' `"    if [ "\$locked" = 1 ]; then"' _n
+    file write `fh' `"        remove_cache"' _n
+    file write `fh' `"        rmdir -- "\$home/setup.lock" 2>/dev/null"' _n
+    file write `fh' `"    fi"' _n
     file write `fh' `"    {"' _n
     file write `fh' `"        printf 'status=%s\n' "\$1""' _n
     file write `fh' `"        printf 'step=%s\n' "\${2:-}""' _n
@@ -872,16 +895,30 @@ program define stdata360_setup_script
     file write `fh' `"    exit 0"' _n
     file write `fh' `"}"' _n
     file write `fh' `""' _n
+    file write `fh' `"# remove_cache: delete <home>/cache, but only if setup made it."' _n
+    file write `fh' `"remove_cache() {"' _n
+    file write `fh' `"    if [ -f "\$home/cache/stdata360-cache" ]; then rm -rf -- "\$home/cache"; fi"' _n
+    file write `fh' `"}"' _n
+    file write `fh' `""' _n
     file write `fh' `"# usable_uv <program>: can this uv make an environment with its own Python?"' _n
     file write `fh' `"# Tested by asking for the option, not by comparing version numbers."' _n
     file write `fh' `"usable_uv() {"' _n
     file write `fh' `"    [ -n "\$1" ] && [ -x "\$1" ] && "\$1" venv --help 2>/dev/null | grep -q -e --managed-python"' _n
     file write `fh' `"}"' _n
     file write `fh' `""' _n
-    file write `fh' `"# describe <python>: print the Python version, the py-xcore version and the"' _n
-    file write `fh' `"# address py-xcore was installed from (empty unless it came from an archive)."' _n
+    file write `fh' `"# describe <python>: print the Python version, its chip type, the py-xcore"' _n
+    file write `fh' `"# version and the address py-xcore was installed from (empty unless it came"' _n
+    file write `fh' `"# from an archive). -B: write no compiled files while doing so."' _n
+    file write `fh' `"# matches <found>: is the found environment the one needed? Same Python"' _n
+    file write `fh' `"# major.minor as asked for, same chip type as this computer runs Stata with,"' _n
+    file write `fh' `"# same py-xcore version and same address."' _n
     file write `fh' `"describe() {"' _n
-    file write `fh' `"    "\$1" -I -c 'import importlib.metadata as m, json, platform, py_xcore; d = m.distribution("py-xcore"); r = json.loads(d.read_text("direct_url.json") or "{}"); print(platform.python_version(), d.version, r.get("url", "") if "archive_info" in r else "")'"' _n
+    file write `fh' `"    "\$1" -I -B -c 'import importlib.metadata as m, json, platform, py_xcore; d = m.distribution("py-xcore"); r = json.loads(d.read_text("direct_url.json") or "{}"); print(platform.python_version(), platform.machine(), d.version, r.get("url", "") if "archive_info" in r else "")'"' _n
+    file write `fh' `"}"' _n
+    file write `fh' `""' _n
+    file write `fh' `"matches() {"' _n
+    file write `fh' `"    found_minor=\$(printf '%s' "\${1%% *}" | cut -d. -f1-2)"' _n
+    file write `fh' `"    [ -n "\$1" ] && [ "\$found_minor" = "\$python_version" ] && [ "\${1#* }" = "\$expected" ]"' _n
     file write `fh' `"}"' _n
     file write `fh' `""' _n
     file write `fh' `"# ---- Arguments, folder and log ----"' _n
@@ -890,6 +927,12 @@ program define stdata360_setup_script
     file write `fh' `"for value in "\$home" "\$python_version" "\$pyxcore_url" "\$pyxcore_version" "\$installer_url"; do"' _n
     file write `fh' `"    if [ -z "\$value" ]; then finish failed arguments; fi"' _n
     file write `fh' `"done"' _n
+    file write `fh' `"# Only a full path: a relative one, or one starting with ~, would point"' _n
+    file write `fh' `"# somewhere else than the user meant."' _n
+    file write `fh' `"case "\$home" in"' _n
+    file write `fh' `"    /*) ;;"' _n
+    file write `fh' `"    *) finish failed arguments ;;"' _n
+    file write `fh' `"esac"' _n
     file write `fh' `"mkdir -p -- "\$home" 2>/dev/null || finish failed folder"' _n
     file write `fh' `"log=\$home/setup.log"' _n
     file write `fh' `"{"' _n
@@ -898,8 +941,46 @@ program define stdata360_setup_script
     file write `fh' `"} >> "\$log" 2>/dev/null || { log=""; finish failed log; }"' _n
     file write `fh' `"exec >> "\$log" 2>&1"' _n
     file write `fh' `""' _n
+    file write `fh' `"# ---- One setup at a time ----"' _n
+    file write `fh' `"if ! mkdir -- "\$home/setup.lock" 2>/dev/null; then"' _n
+    file write `fh' `"    echo "Another setup is using this folder (\$home/setup.lock exists).""' _n
+    file write `fh' `"    finish failed busy"' _n
+    file write `fh' `"fi"' _n
+    file write `fh' `"locked=1"' _n
+    file write `fh' `""' _n
     file write `fh' `"# ---- System ----"' _n
     file write `fh' `"if [ "\$(uname -s)" != "Darwin" ]; then finish unsupported_system system; fi"' _n
+    file write `fh' `"# The chip type Stata runs with (a child process runs with the same one). The"' _n
+    file write `fh' `"# Python must match it, whatever chip type the uv program found was built for."' _n
+    file write `fh' `"case "\$(uname -m)" in"' _n
+    file write `fh' `"    arm64) machine=arm64; uv_machine=aarch64 ;;"' _n
+    file write `fh' `"    x86_64) machine=x86_64; uv_machine=x86_64 ;;"' _n
+    file write `fh' `"    *) finish unsupported_system system ;;"' _n
+    file write `fh' `"esac"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# ---- Setup's own folders ----"' _n
+    file write `fh' `"env=\$home/python"' _n
+    file write `fh' `"ready=\$env/stdata360-ready"' _n
+    file write `fh' `"if [ -e "\$home/cache" ] && [ ! -f "\$home/cache/stdata360-cache" ]; then"' _n
+    file write `fh' `"    echo "\$home/cache exists and was not made by setup. Nothing was deleted.""' _n
+    file write `fh' `"    finish failed not_ours"' _n
+    file write `fh' `"fi"' _n
+    file write `fh' `"if [ -d "\$env" ] && [ ! -L "\$env" ] && [ ! -f "\$env/pyvenv.cfg" ] && [ ! -f "\$ready" ] && [ -n "\$(ls -A -- "\$env" 2>/dev/null)" ]; then"' _n
+    file write `fh' `"    echo "\$env exists and does not hold a Python environment. Nothing was deleted.""' _n
+    file write `fh' `"    finish failed not_ours"' _n
+    file write `fh' `"fi"' _n
+    file write `fh' `"if [ -e "\$env" ] && [ ! -d "\$env" ] && [ ! -L "\$env" ]; then"' _n
+    file write `fh' `"    echo "\$env exists and is not a folder. Nothing was deleted.""' _n
+    file write `fh' `"    finish failed not_ours"' _n
+    file write `fh' `"fi"' _n
+    file write `fh' `"mkdir -p -- "\$home/cache" && : > "\$home/cache/stdata360-cache" || finish failed cache"' _n
+    file write `fh' `"# Every uv call keeps its downloads in setup's cache, its Pythons in setup's"' _n
+    file write `fh' `"# folder, and copies files instead of linking them into the cache, which setup"' _n
+    file write `fh' `"# removes at the end."' _n
+    file write `fh' `"UV_CACHE_DIR=\$home/cache"' _n
+    file write `fh' `"UV_PYTHON_INSTALL_DIR=\$home/pythons"' _n
+    file write `fh' `"UV_LINK_MODE=clone"' _n
+    file write `fh' `"export UV_CACHE_DIR UV_PYTHON_INSTALL_DIR UV_LINK_MODE"' _n
     file write `fh' `""' _n
     file write `fh' `"# ---- uv ----"' _n
     file write `fh' `"for candidate in "\$home/uv/uv" "\$(command -v uv 2>/dev/null)"; do"' _n
@@ -924,12 +1005,10 @@ program define stdata360_setup_script
     file write `fh' `""\$uv" --version"' _n
     file write `fh' `""' _n
     file write `fh' `"# ---- Already set up? ----"' _n
-    file write `fh' `"env=\$home/python"' _n
-    file write `fh' `"ready=\$env/stdata360-ready"' _n
-    file write `fh' `"expected="\$pyxcore_version \$pyxcore_url""' _n
+    file write `fh' `"expected="\$machine \$pyxcore_version \$pyxcore_url""' _n
     file write `fh' `"if [ -f "\$ready" ] && [ -x "\$env/bin/python" ]; then"' _n
     file write `fh' `"    found=\$(describe "\$env/bin/python") || found="""' _n
-    file write `fh' `"    if [ -n "\$found" ] && [ "\${found#* }" = "\$expected" ]; then"' _n
+    file write `fh' `"    if matches "\$found"; then"' _n
     file write `fh' `"        python_exec=\$env/bin/python"' _n
     file write `fh' `"        found_python=\${found%% *}"' _n
     file write `fh' `"        found_pyxcore=\$pyxcore_version"' _n
@@ -942,16 +1021,20 @@ program define stdata360_setup_script
     file write `fh' `"# ---- Build ----"' _n
     file write `fh' `"# No trailing slash: if the folder is a link, only the link is removed."' _n
     file write `fh' `"rm -rf -- "\$env" || finish failed python"' _n
-    file write `fh' `"if ! UV_PYTHON_INSTALL_DIR=\$home/pythons UV_CACHE_DIR=\$home/cache "\$uv" venv --no-config --managed-python --python "\$python_version" "\$env"; then"' _n
+    file write `fh' `"if ! "\$uv" venv --no-config --managed-python --python "cpython-\$python_version-macos-\$uv_machine-none" "\$env"; then"' _n
     file write `fh' `"    finish failed python"' _n
     file write `fh' `"fi"' _n
-    file write `fh' `"if ! UV_PYTHON_INSTALL_DIR=\$home/pythons UV_CACHE_DIR=\$home/cache "\$uv" pip install --no-config --python "\$env/bin/python" "py-xcore @ \$pyxcore_url"; then"' _n
+    file write `fh' `"if ! "\$uv" pip install --no-config --python "\$env/bin/python" "py-xcore @ \$pyxcore_url"; then"' _n
     file write `fh' `"    finish failed pyxcore"' _n
     file write `fh' `"fi"' _n
+    file write `fh' `"# Record the exact library versions installed, for later comparison."' _n
+    file write `fh' `"echo "Installed libraries:""' _n
+    file write `fh' `""\$uv" pip list --no-config --python "\$env/bin/python" --format freeze"' _n
+    file write `fh' `"# The cache goes before the check, so the check sees the Python as it stays."' _n
+    file write `fh' `"remove_cache"' _n
     file write `fh' `"found=\$(describe "\$env/bin/python") || found="""' _n
     file write `fh' `"echo "Installed: \$found""' _n
-    file write `fh' `"if [ -z "\$found" ] || [ "\${found#* }" != "\$expected" ]; then finish failed verify; fi"' _n
-    file write `fh' `"rm -rf -- "\$home/cache""' _n
+    file write `fh' `"if ! matches "\$found"; then finish failed verify; fi"' _n
     file write `fh' `"python_exec=\$env/bin/python"' _n
     file write `fh' `"found_python=\${found%% *}"' _n
     file write `fh' `"found_pyxcore=\$pyxcore_version"' _n

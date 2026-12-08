@@ -45,7 +45,7 @@ o Only that library contacts Data360. Stata never does.
 
 {phang}
 o On a Mac, {cmd:stdata360 setup} installs a private Python with py-xcore for
-{cmd:stdata360}, in a folder of its own. {cmd:stdata360} changes things only in
+{cmd:stdata360}, in a folder of its own. {cmd:stdata360} installs only into
 that folder, and never changes your permanent Python setting. See
 {help stdata360##setup:Setting up Python}.
 
@@ -236,8 +236,9 @@ contacts Data360 and never starts Python in your Stata session.
 {bf:Where.} Everything goes into one folder, {cmd:~/.local/share/stdata360}
 ({cmd:~} is your home folder): the environment in {cmd:python}, Python itself
 in {cmd:pythons}, {cmd:uv} in {cmd:uv} if setup installed it, and a log in
-{cmd:setup.log}. Setup writes nothing anywhere else: no shell profile, no
-Stata setting.
+{cmd:setup.log}. Setup keeps its files in this folder. It also uses two
+short-lived files in Stata's temporary folder. It writes no shell profile and
+no Stata setting.
 
 {pstd}
 {bf:Size and time.} About 270 MB on disk. The first time, setup downloads
@@ -249,6 +250,21 @@ waits until it is done. Setup removes its download cache at the end.
 py-xcore, setup says "already set up" and changes nothing. Otherwise, for
 example after an interrupted run or when a new version of {cmd:stdata360}
 needs another py-xcore, it builds the private Python again from the start.
+Setup builds a Python for the chip type Stata runs on (Apple Silicon or
+Intel), and builds it again if the chip type or the Python version differs.
+
+{pstd}
+{bf:One at a time.} Only one setup runs at a time in the folder. If Stata
+closed in the middle of a setup, setup may say that another setup is running:
+delete {cmd:~/.local/share/stdata360/setup.lock} and type
+{cmd:stdata360 setup} again.
+
+{pstd}
+{bf:Another folder.} To use another folder, set the environment setting
+{cmd:STDATA360_HOME} to its full path (one that starts with /) before you start
+Stata. Use a folder for {cmd:stdata360} only: setup deletes nothing it did not
+make, and stops if that folder holds a {cmd:python} or {cmd:cache} folder of
+yours.
 
 {pstd}
 {bf:The log.} Setup shows a short summary in Stata. The full record of each
@@ -258,7 +274,9 @@ its message names the step that failed and the log.
 {pstd}
 {bf:If uv cannot be installed.} Setup shows one line to type in Terminal,
 {cmd:curl -LsSf https://astral.sh/uv/install.sh | sh}, and asks you to type
-{cmd:stdata360 setup} again.
+{cmd:stdata360 setup} again. This line is {cmd:uv}'s standard installer. It
+puts {cmd:uv} in its usual place and may add a line to your Terminal startup
+file; setup itself does not.
 
 {pstd}
 {bf:To undo.} Delete the folder {cmd:~/.local/share/stdata360}, for example
@@ -296,8 +314,8 @@ nothing. Restart Stata, then type {cmd:stdata360 setup}.
 
 {phang}
 o After you install {cmd:stdata360} again with
-{cmd:net install stdata360, replace from("<folder or web address>")}. Python
-keeps the file it loaded until Stata closes.
+{cmd:net install stdata360, replace from("<folder or web address>")}, restart
+Stata. Python keeps the file it loaded until Stata closes.
 
 {marker manual}{...}
 {title:If setup is not available or fails}
@@ -515,8 +533,10 @@ hand.{p_end}
 {synopt:{cmd:8369}}{cmd:setup_failed}. {cmd:stdata360 setup} could not finish:
 {cmd:uv} could not be installed (the message shows the one line to type in
 Terminal), a step of the install failed (the message names it), or the
-folder's name holds a character setup cannot use. Details are in
-{cmd:setup.log}. Type {cmd:stdata360 setup} again after fixing the
+folder's name holds a character setup cannot use or is not a full path,
+another setup is running in the same folder, the folder holds a {cmd:python}
+or {cmd:cache} folder that setup did not make, or Stata cannot find your home
+folder or write a temporary file. Details are in {cmd:setup.log}. Type {cmd:stdata360 setup} again after fixing the
 cause.{p_end}
 {synopt:{cmd:8370}}{cmd:python_other_started}. Python has already started in
 this Stata session, so Stata cannot switch Python now: {cmd:check} or
@@ -532,8 +552,8 @@ unexpected Python error. It is a defect. Please
 {pstd}
 For codes 8361 to 8365 and 8368 to 8370, the message says what was found,
 what is needed, and the exact next command for you to type. On a Mac, the
-messages for codes 8361, 8362, 8364 and 8365 start with
-{cmd:stdata360 setup}. See {help stdata360##setup:Setting up Python}.
+messages for codes 8361, 8362, 8364 and 8365 give
+"Easiest: type stdata360 setup" as the first suggestion. See {help stdata360##setup:Setting up Python}.
 
 
 {marker after}{...}
@@ -547,6 +567,12 @@ correct the problem and run the command again. One exception: if
 {cmd:stdata360 check} or {cmd:stdata360 get} switched Stata to the private
 Python before the failure, that switch stays for the rest of the session (see
 {help stdata360##switch:the automatic switch}).
+
+{pstd}
+A second exception: a failed {cmd:stdata360 setup} can leave a partly built
+folder {cmd:~/.local/share/stdata360} and its {cmd:setup.log}. A partly built
+Python is never used. Type {cmd:stdata360 setup} again to rebuild it, or
+delete the folder.
 
 
 {marker limits}{...}

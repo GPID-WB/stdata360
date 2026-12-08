@@ -11,6 +11,9 @@
 //   no_private         no private Python, Python 3.15: 8362 as before, and the
 //                      message suggests stdata360 setup
 //   half_built         private Python without the ready file: never used (C9)
+//   no_exec            the ready file, but no bin/python: never used
+//   default_home       STDATA360_HOME empty: the private Python is found in
+//                      HOME/.local/share/stdata360 (HOME ends in "/"), and used
 //   already_private    the private Python is already the chosen one: no switch
 //   no_python          Stata finds no Python at all: the switch still applies
 //   nothing_permanent  a new session with no private Python: Stata's own
@@ -21,7 +24,8 @@
 version 16
 do `"`pilot_tests'/pilot_common.do"'
 assert inlist("`pilot_scenario'", "private_used", "other_started", "no_private", ///
-    "half_built", "already_private", "no_python", "nothing_permanent", "get_switch")
+    "half_built", "already_private", "no_python", "nothing_permanent", "get_switch") ///
+    | inlist("`pilot_scenario'", "no_exec", "default_home")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
@@ -33,8 +37,19 @@ local switched "Using stdata360's private Python for this session"
 local message `"`pilot_work'/message.log"'
 
 local env_home : environment STDATA360_HOME
-assert `"`env_home'"' == `"`pilot_home'"'
-assert strpos(`"`env_home'"', `"`pilot_run_dir'/"') == 1
+if "`pilot_scenario'" == "default_home" {
+    // No STDATA360_HOME: the folder is HOME/.local/share/stdata360. HOME ends
+    // in "/" here, which must not give a double slash.
+    local env_user : environment HOME
+    assert `"`env_home'"' == ""
+    assert substr(`"`env_user'"', -1, 1) == "/"
+    assert `"`pilot_home'"' == substr(`"`env_user'"', 1, strlen(`"`env_user'"') - 1) + "/.local/share/stdata360"
+    assert strpos(`"`pilot_home'"', `"`pilot_run_dir'/"') == 1
+}
+else {
+    assert `"`env_home'"' == `"`pilot_home'"'
+    assert strpos(`"`env_home'"', `"`pilot_run_dir'/"') == 1
+}
 
 net install stdata360, from(`"`pilot_source'"')
 pilot_assert_installed, plus(`"`pilot_plus'"') nopython
@@ -49,12 +64,12 @@ frame pilot_other {
 }
 
 // What the scenario starts with.
-local has_private = inlist("`pilot_scenario'", "private_used", "other_started", ///
-    "already_private", "no_python", "get_switch")
-local has_ready = `has_private'
-if "`pilot_scenario'" == "half_built" local has_ready 0
+local has_exec = inlist("`pilot_scenario'", "private_used", "other_started", ///
+    "already_private", "no_python", "get_switch", "default_home", "half_built")
+local has_ready = inlist("`pilot_scenario'", "private_used", "other_started", ///
+    "already_private", "no_python", "get_switch", "default_home", "no_exec")
 capture confirm file `"`private'"'
-assert (_rc == 0) == (`has_private' | "`pilot_scenario'" == "half_built")
+assert (_rc == 0) == `has_exec'
 capture confirm file `"`pilot_home'/python/stdata360-ready"'
 assert (_rc == 0) == `has_ready'
 
@@ -118,8 +133,8 @@ if "`pilot_scenario'" == "other_started" {
     exit
 }
 
-// ---- no_private and half_built: behave as before, never switch ----
-if inlist("`pilot_scenario'", "no_private", "half_built") {
+// ---- no_private, half_built, no_exec: behave as before, never switch ----
+if inlist("`pilot_scenario'", "no_private", "half_built", "no_exec") {
     assert !inlist(substr("`before_version'", 1, 5), "3.11.", "3.12.", "3.13.", "3.14.")
     pilot_state before
     pilot_capture `"`message'"' stdata360 check
@@ -170,7 +185,9 @@ else {
     pilot_state after
     assert pilot_state_after == pilot_state_expected
 }
-// A second check does not switch again.
+// A second check does not switch again. "mata clear" first: check must not
+// depend on Mata functions, which that command removes.
+mata: mata clear
 pilot_capture `"`message'"' stdata360 check
 assert r(rc) == 0
 assert "`r(switched)'" == "0"

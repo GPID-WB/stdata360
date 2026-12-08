@@ -8,6 +8,9 @@
 //   setup  the real setup: ready, Python not started
 //   use    a new session: get, then check, use the private Python by themselves
 //   again  a new session: setup reports "already set up" and changes nothing
+// The session "installer" runs the scenario setup in a folder of its own with
+// no uv to be found (pilot_expect_uv is "installed"): setup installs uv into
+// that folder with uv's installer, and uses it.
 version 16
 do `"`pilot_tests'/pilot_common.do"'
 assert inlist("`pilot_scenario'", "setup", "use", "again")
@@ -45,6 +48,16 @@ if "`pilot_scenario'" == "setup" {
     assert substr("`r(python_version)'", 1, 5) == "3.13."
     assert r(restart_needed) == 0
     display as text `"uv used: `r(uv)'"'
+    if "`pilot_expect_uv'" == "installed" {
+        assert `"`r(uv)'"' == `"`pilot_home'/uv/uv"'
+        confirm file `"`pilot_home'/uv/uv"'
+        capture confirm file `"`pilot_home'/uv-installer.sh"'
+        assert _rc == 601
+    }
+    // A marker in the private Python: "again" checks that it was not rebuilt.
+    tempname fh
+    file open `fh' using `"`pilot_home'/python/pilot-marker"', write text replace
+    file close `fh'
     confirm file `"`ready'"'
     mata: st_local("cache", strofreal(direxists(st_local("pilot_home") + "/cache")))
     assert `cache' == 0
@@ -89,6 +102,7 @@ assert "`r(status)'" == "already"
 pilot_assert_message `"`message'"' "already set up. Nothing was changed."
 quietly checksum `"`ready'"'
 assert r(checksum) == `ready_sum'
+confirm file `"`pilot_home'/python/pilot-marker"'
 quietly python query
 assert r(initialized) == 0
 pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')

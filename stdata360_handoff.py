@@ -127,7 +127,11 @@ def assess_setup(
     """
     if pyxcore_version != tested_pyxcore_version:
         return SetupAssessment(failure="pyxcore_untested", warning="", note="")
-    if pyxcore_commit == tested_pyxcore_commit or pyxcore_url == tested_pyxcore_archive:
+    # An empty tested value matches nothing: without it, an install that
+    # records no source would pass with no warning.
+    same_commit = bool(tested_pyxcore_commit) and pyxcore_commit == tested_pyxcore_commit
+    same_archive = bool(tested_pyxcore_archive) and pyxcore_url == tested_pyxcore_archive
+    if same_commit or same_archive:
         warning = ""
     elif not pyxcore_commit and not pyxcore_url:
         warning = "source_unknown"

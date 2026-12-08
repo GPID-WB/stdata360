@@ -10,12 +10,18 @@
 //   uv_unavailable  no uv and the installer cannot be downloaded: 8369 and the
 //                   one-line command
 //   verify_fails    py-xcore does not load after the install: 8369 with the step
-//   unsafe_folder   STDATA360_HOME holds a dollar sign: 8369, nothing created
-//   messages        the 8368 message for other systems, and the code itself
+//   unsafe_folder   STDATA360_HOME holds a dollar sign: 8369, nothing created;
+//                   the same for each other refused character and for a name
+//                   that is not a full path (set from Python in this session)
+//   messages        the 8368 message for other systems, and the code itself;
+//                   the script the ado-file writes equals stdata360_setup.sh
+//   guards          setup refuses a cache or python folder it did not make,
+//                   a second setup (lock), another system (8368), a script
+//                   that leaves no result, and a failed install; then works
 version 16
 do `"`pilot_tests'/pilot_common.do"'
 assert inlist("`pilot_scenario'", "main", "python_started", "uv_unavailable", ///
-    "verify_fails", "unsafe_folder", "messages")
+    "verify_fails", "unsafe_folder", "messages", "guards")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
@@ -28,6 +34,9 @@ local private `"`pilot_home'/python/bin/python"'
 local ready `"`pilot_home'/python/stdata360-ready"'
 local log `"`pilot_home'/setup.log"'
 local message `"`pilot_work'/message.log"'
+// The chip type in uv's name for it, from Stata's own report.
+local uv_machine = cond(strpos("`c(machine_type)'", "Apple Silicon"), "aarch64", "x86_64")
+local uv_request "cpython-3.13-macos-`uv_machine'-none"
 
 // ---- Isolation (R12, C3): STDATA360_HOME is set, inside the run folder, and
 // is not the user's real folder. The setup case refuses to run otherwise.
@@ -58,13 +67,16 @@ frame pilot_other {
 
 // ---- messages: the message for other systems, and the code 8368 ----
 if "`pilot_scenario'" == "messages" {
-    // c(os) cannot be faked, so the private programs, and the Mata
-    // functions they use, are copied from the installed ado-file and called
-    // directly.
+    // c(os) cannot be faked, so the private programs are copied from the
+    // installed ado-file and called directly.
     pilot_installed_programs, ado(`"`pilot_plus'/s/stdata360.ado"') ///
-        copy(`"`pilot_work'/programs.do"') mata ///
+        copy(`"`pilot_work'/programs.do"') ///
         names(stdata360_settings stdata360_fail stdata360_private_python ///
-        stdata360_guidance stdata360_guidance_easiest)
+        stdata360_guidance stdata360_guidance_easiest stdata360_setup_script)
+    // The script that Stata itself writes equals the reference copy, byte for
+    // byte: Stata's own reading of the escaped lines, not a re-implementation.
+    stdata360_setup_script `"`pilot_work'/written_setup.sh"'
+    assert fileread(`"`pilot_work'/written_setup.sh"') == fileread(`"`pilot_repository'/stdata360_setup.sh"')
     pilot_capture `"`message'"' stdata360_guidance setup_unavailable
     assert r(rc) == 0
     pilot_assert_message `"`message'"' "stdata360 setup works on a Mac only, for now."
@@ -83,9 +95,35 @@ if "`pilot_scenario'" == "messages" {
     pilot_capture `"`message'"' stdata360_guidance python_other_started "3.13.13" ///
         `"`private'"' 1 `"`private'"' setup
     pilot_assert_message `"`message'"' "Stata is using stdata360's private Python. Restart Stata, then type stdata360 setup. Nothing was changed."
+    // When the private Python itself, already started, holds another py-xcore
+    // (after a new stdata360 needs a new py-xcore), the advice is restart,
+    // then setup: setup refuses to rebuild a Python that Stata is using. Two
+    // empty files stand in for the private Python; nothing runs them.
+    mkdir `"`pilot_home'"'
+    mkdir `"`pilot_home'/python"'
+    mkdir `"`pilot_home'/python/bin"'
+    tempname fh
+    foreach file in `"`private'"' `"`ready'"' {
+        file open `fh' using `"`file'"', write text replace
+        file close `fh'
+    }
+    pilot_capture `"`message'"' stdata360_guidance pyxcore_untested "3.13.13" ///
+        `"`private'"' 1 "0.6.0"
+    pilot_assert_message `"`message'"' "Found:   py-xcore 0.6.0 in Python 3.13.13 at `private'"
+    pilot_assert_message `"`message'"' "1. Restart Stata, then type:"
+    pilot_assert_message `"`message'"' "It builds stdata360's private Python again, with py-xcore `expected_pyxcore'."
+    pilot_assert_message `"`message'"' "Setup cannot do this while Stata uses that Python, so restart first."
+    tempname text
+    scalar `text' = fileread(`"`message'"')
+    assert strpos(`text', "uv pip install") == 0
+    assert strpos(`text', "Easiest:") == 0
+    // Another Python with the wrong py-xcore keeps the usual advice.
+    pilot_capture `"`message'"' stdata360_guidance pyxcore_untested "3.13.13" ///
+        "/opt/other/bin/python" 1 "0.6.0"
+    pilot_assert_message `"`message'"' "Easiest: type stdata360 setup"
+    pilot_assert_message `"`message'"' `"uv pip install --python "/opt/other/bin/python" 'py-xcore @ `archive''"'
     program drop stdata360_settings stdata360_fail stdata360_private_python ///
-        stdata360_guidance stdata360_guidance_easiest
-    mata: mata drop stdata360_home() stdata360_unsafe()
+        stdata360_guidance stdata360_guidance_easiest stdata360_setup_script
     pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
     exit
 }
@@ -102,6 +140,114 @@ if "`pilot_scenario'" == "unsafe_folder" {
     pilot_assert_message `"`message'"' "Nothing was changed."
     mata: st_local("exists", strofreal(direxists(st_local("env_home"))))
     assert `exists' == 0
+    // Each other refused character, and names that are not a full path. The
+    // name is set from Python, for this Stata process only, because the
+    // runner cannot write these characters into a do-file.
+    python: import os; from sfi import Macro; _pilot_base = Macro.getLocal("pilot_work") + "/refused"
+    python: _pilot_names = [_pilot_base + "/a" + chr(code) + "b" for code in (34, 96, 92, 10, 13)] + ["relative/stdata", "~/stdata360-pilot-tilde", "./stdata"]
+    python: Macro.setLocal("n_names", str(len(_pilot_names)))
+    forvalues i = 1/`n_names' {
+        python: os.environ["STDATA360_HOME"] = _pilot_names[`i' - 1]
+        pilot_capture `"`message'"' stdata360 setup
+        assert r(rc) == `code_setup_failed'
+        pilot_assert_message `"`message'"' "setup cannot use its folder"
+        pilot_assert_message `"`message'"' "or is not a full path (one that starts with /)."
+        pilot_assert_message `"`message'"' "Nothing was changed."
+    }
+    pilot_assert_state before
+    // Nothing was created for any of them.
+    python: Macro.setLocal("made", str(int(os.path.exists(_pilot_base) or os.path.exists("relative") or os.path.exists("~") or os.path.exists("stdata") or os.path.exists(os.path.expanduser("~/stdata360-pilot-tilde")))))
+    assert `made' == 0
+    pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
+    exit
+}
+
+// ---- guards: setup deletes only what it made, one setup at a time ----
+if "`pilot_scenario'" == "guards" {
+    // Settings of this Stata process, changed from Python: the setup script
+    // inherits them.
+    python: import os; from sfi import Macro
+    python: _pilot_setenv = lambda name, value: os.environ.__setitem__(name, value) if value else os.environ.pop(name, None)
+    local not_ours "setup failed while starting: its folder holds files that setup did not make."
+    tempname fh
+    mkdir `"`pilot_home'"'
+
+    // 1. A cache folder setup did not make: refused, kept, nothing deleted.
+    mkdir `"`pilot_home'/cache"'
+    file open `fh' using `"`pilot_home'/cache/data.csv"', write text replace
+    file write `fh' "keep" _n
+    file close `fh'
+    pilot_capture `"`message'"' stdata360 setup
+    assert r(rc) == `code_setup_failed'
+    pilot_assert_message `"`message'"' "`not_ours'"
+    pilot_assert_message `"`message'"' "Setup deleted nothing."
+    pilot_assert_message `"`message'"' "set STDATA360_HOME to a folder used only by stdata360"
+    confirm file `"`pilot_home'/cache/data.csv"'
+    erase `"`pilot_home'/cache/data.csv"'
+    rmdir `"`pilot_home'/cache"'
+
+    // 2. A python folder that holds no Python environment: refused, kept.
+    mkdir `"`pilot_home'/python"'
+    file open `fh' using `"`pilot_home'/python/analysis.py"', write text replace
+    file write `fh' "print(1)" _n
+    file close `fh'
+    pilot_capture `"`message'"' stdata360 setup
+    assert r(rc) == `code_setup_failed'
+    pilot_assert_message `"`message'"' "`not_ours'"
+    confirm file `"`pilot_home'/python/analysis.py"'
+    erase `"`pilot_home'/python/analysis.py"'
+    rmdir `"`pilot_home'/python"'
+
+    // 3. Another setup holds the lock: refused, and its lock stays.
+    mkdir `"`pilot_home'/setup.lock"'
+    pilot_capture `"`message'"' stdata360 setup
+    assert r(rc) == `code_setup_failed'
+    pilot_assert_message `"`message'"' "another stdata360 setup is running in this folder"
+    pilot_assert_message `"`message'"' `"delete the folder `pilot_home'/setup.lock,"'
+    mata: st_local("exists", strofreal(direxists(st_local("pilot_home") + "/setup.lock")))
+    assert `exists' == 1
+    rmdir `"`pilot_home'/setup.lock"'
+
+    // 4. The script finds another system: 8368 and the manual steps.
+    mkdir `"`pilot_work'/fake bin"'
+    file open `fh' using `"`pilot_work'/fake bin/uname"', write text replace
+    file write `fh' "#!/bin/sh" _n "echo Linux" _n
+    file close `fh'
+    shell chmod +x "`pilot_work'/fake bin/uname"
+    python: _pilot_setenv("STDATA360_SETUP_PATH", Macro.getLocal("pilot_work") + "/fake bin:" + Macro.getLocal("pilot_standin") + ":" + Macro.getLocal("pilot_system_path"))
+    pilot_capture `"`message'"' stdata360 setup
+    assert r(rc) == `code_setup_unavailable'
+    pilot_assert_message `"`message'"' "stdata360 setup works on a Mac only, for now."
+
+    // 5. The script cannot run its programs and leaves no result: 8369.
+    python: _pilot_setenv("STDATA360_SETUP_PATH", "/nonexistent")
+    pilot_capture `"`message'"' stdata360 setup
+    assert r(rc) == `code_setup_failed'
+    pilot_assert_message `"`message'"' "setup did not finish: its script left no result."
+
+    // 6. The install step fails: 8369 names the step, and no ready file.
+    python: _pilot_setenv("STDATA360_SETUP_PATH", Macro.getLocal("pilot_standin") + ":" + Macro.getLocal("pilot_system_path"))
+    python: _pilot_setenv("STANDIN_MODE", "pip_fail")
+    pilot_capture `"`message'"' stdata360 setup
+    assert r(rc) == `code_setup_failed'
+    pilot_assert_message `"`message'"' "setup failed while installing py-xcore `expected_pyxcore'."
+    pilot_assert_message `"`message'"' "Type stdata360 setup again to retry"
+    capture confirm file `"`ready'"'
+    assert _rc == 601
+
+    // 7. With nothing in the way, setup works, and leaves no lock or cache.
+    python: _pilot_setenv("STANDIN_MODE", "")
+    pilot_capture `"`message'"' stdata360 setup
+    assert r(rc) == 0
+    assert "`r(status)'" == "ready"
+    // Python started in this session (it set the settings above), so setup
+    // asks for a restart.
+    assert r(restart_needed) == 1
+    confirm file `"`ready'"'
+    foreach folder in setup.lock cache {
+        mata: st_local("exists", strofreal(direxists(st_local("pilot_home") + "/`folder'")))
+        assert `exists' == 0
+    }
     pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
     exit
 }
@@ -209,15 +355,24 @@ pilot_assert_message `"`message'"' "py-xcore `expected_pyxcore'"
 pilot_assert_message `"`message'"' "Next: type stdata360 check"
 // The stand-in uv received the planned calls (the script ran from the
 // installed copy, with every argument intact).
-pilot_assert_message `"`pilot_uv_calls'"' `"uv venv --no-config --managed-python --python 3.13 `pilot_home'/python"'
+pilot_assert_message `"`pilot_uv_calls'"' `"uv venv --no-config --managed-python --python `uv_request' `pilot_home'/python"'
 pilot_assert_message `"`pilot_uv_calls'"' `"uv pip install --no-config --python `private' py-xcore @ `archive'"'
 
-// 2. A second setup reports "already set up" and changes nothing.
+// 2. A second setup reports "already set up" and changes nothing. A marker
+// file in the private Python would be gone after a rebuild, and the stand-in
+// uv is asked to build exactly once.
+tempname fh text
+file open `fh' using `"`pilot_home'/python/pilot-marker"', write text replace
+file close `fh'
 quietly checksum `"`ready'"'
 local ready_sum = r(checksum)
 pilot_capture `"`message'"' stdata360 setup
 assert r(rc) == 0
 assert "`r(status)'" == "already"
+confirm file `"`pilot_home'/python/pilot-marker"'
+scalar `text' = fileread(`"`pilot_uv_calls'"')
+local venv_call "uv venv --no-config"
+assert (strlen(`text') - strlen(subinstr(`text', "`venv_call'", "", .))) / strlen("`venv_call'") == 1
 assert r(restart_needed) == 0
 quietly checksum `"`ready'"'
 assert r(checksum) == `ready_sum'

@@ -13,6 +13,7 @@ downloaded, and the real ``~/.local/share/stdata360`` and the project
 from __future__ import annotations
 
 import os
+import platform
 import re
 import shutil
 import stat
@@ -34,7 +35,12 @@ finally:
 PYTHON = "3.13"
 PYXCORE = "0.7.0"
 ARCHIVE = "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip"
-GOOD_ANSWER = f"3.13.14 {PYXCORE} {ARCHIVE}"
+# The chip type the script runs with, as uname -m and Python both name it, and
+# as uv names it in a Python request.
+MACHINE = platform.machine()
+OTHER_MACHINE = "x86_64" if MACHINE == "arm64" else "arm64"
+UV_REQUEST = f"cpython-{PYTHON}-macos-{'aarch64' if MACHINE == 'arm64' else MACHINE}-none"
+GOOD_ANSWER = f"3.13.14 {MACHINE} {PYXCORE} {ARCHIVE}"
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 PROFILES = {".zshrc": "export KEEP=1\n", ".bash_profile": "# keep\n", ".profile": "# keep\n"}
 
@@ -47,7 +53,7 @@ PROFILES = {".zshrc": "export KEEP=1\n", ".bash_profile": "# keep\n", ".profile"
 # cache folder, so its removal can be checked.
 STANDIN_UV = r"""#!/bin/sh
 calls="$STANDIN_CALLS"
-printf 'uv %s | PYDIR=%s CACHE=%s\n' "$*" "${UV_PYTHON_INSTALL_DIR:-}" "${UV_CACHE_DIR:-}" >> "$calls"
+printf 'uv %s | PYDIR=%s CACHE=%s LINK=%s\n' "$*" "${UV_PYTHON_INSTALL_DIR:-}" "${UV_CACHE_DIR:-}" "${UV_LINK_MODE:-}" >> "$calls"
 case "$1" in
     --version) echo "uv 0.0.0 (stand-in)" ;;
     venv)
@@ -55,6 +61,7 @@ case "$1" in
         if [ "${STANDIN_FAIL:-}" = "venv" ]; then exit 3; fi
         for last in "$@"; do :; done
         mkdir -p "$UV_CACHE_DIR/archive" "$UV_PYTHON_INSTALL_DIR" "$last/bin"
+        echo "home = $UV_PYTHON_INSTALL_DIR" > "$last/pyvenv.cfg"
         {
             echo '#!/bin/sh'
             echo "answer='${STANDIN_BUILD_ANSWER:-}'"
@@ -149,6 +156,7 @@ class SetupScriptCase(unittest.TestCase):
     def existing_env(self, answer: str, *, ready: bool) -> None:
         """An environment left by an earlier setup, answering ``answer``."""
         write_program(self.env / "bin" / "python", f"#!/bin/sh\necho '{answer}'\n")
+        (self.env / "pyvenv.cfg").write_text("home = /earlier\n", encoding="utf-8")
         if ready:
             (self.env / "stdata360-ready").write_text("earlier\n", encoding="utf-8")
 
@@ -215,11 +223,20 @@ class FindUvTests(SetupScriptCase):
         self.assertEqual(values["uv"], str(uv))
         calls = [call for call in self.uv_calls() if "--help" not in call]
         pythons, cache = self.home / "pythons", self.home / "cache"
-        self.assertIn(f"uv venv --no-config --managed-python --python {PYTHON} {self.env} "
-                      f"| PYDIR={pythons} CACHE={cache}", calls)
+        settings = f"| PYDIR={pythons} CACHE={cache} LINK=clone"
+        # The Python asked for names the chip type Stata runs with.
+        self.assertIn(f"uv venv --no-config --managed-python --python {UV_REQUEST} {self.env} "
+                      f"{settings}", calls)
         self.assertIn(f"uv pip install --no-config --python {self.env}/bin/python "
-                      f"py-xcore @ {ARCHIVE} | PYDIR={pythons} CACHE={cache}", calls)
+                      f"py-xcore @ {ARCHIVE} {settings}", calls)
+        # Every uv call keeps its cache in setup's folder.
+        self.assertTrue(all(call.endswith(settings) for call in calls), calls)
         self.assertFalse(self.installer_record.exists())
+        # The log records the library versions installed.
+        log = (self.home / "setup.log").read_text(encoding="utf-8")
+        self.assertIn("Installed libraries:", log)
+        # The lock is gone once setup ends.
+        self.assertFalse((self.home / "setup.lock").exists())
 
     def test_without_uv_the_installer_puts_uv_in_stdata360s_folder(self) -> None:
         values = self.run_script(installer=self.installer())
@@ -291,15 +308,49 @@ class RerunTests(SetupScriptCase):
 
     def test_other_version_is_rebuilt(self) -> None:
         self.add_uv()
-        self.existing_env(f"3.13.14 0.6.0 {ARCHIVE}", ready=True)
+        self.existing_env(f"3.13.14 {MACHINE} 0.6.0 {ARCHIVE}", ready=True)
         self.assert_ready(self.run_script())
         self.assertTrue(any(call.startswith("uv venv --no-config") for call in self.uv_calls()))
 
     def test_other_address_is_rebuilt(self) -> None:
         self.add_uv()
-        self.existing_env(f"3.13.14 {PYXCORE} https://example.org/py-xcore.zip", ready=True)
+        self.existing_env(f"3.13.14 {MACHINE} {PYXCORE} https://example.org/py-xcore.zip",
+                          ready=True)
         self.assert_ready(self.run_script())
         self.assertTrue(any(call.startswith("uv venv --no-config") for call in self.uv_calls()))
+
+    def test_other_python_version_is_rebuilt(self) -> None:
+        self.add_uv()
+        self.existing_env(f"3.12.9 {MACHINE} {PYXCORE} {ARCHIVE}", ready=True)
+        self.assert_ready(self.run_script())
+        self.assertTrue(any(call.startswith("uv venv --no-config") for call in self.uv_calls()))
+
+    def test_other_chip_type_is_rebuilt(self) -> None:
+        self.add_uv()
+        self.existing_env(f"3.13.14 {OTHER_MACHINE} {PYXCORE} {ARCHIVE}", ready=True)
+        self.assert_ready(self.run_script())
+        self.assertTrue(any(call.startswith(f"uv venv --no-config --managed-python --python "
+                                            f"{UV_REQUEST}") for call in self.uv_calls()))
+
+    def test_ready_file_with_a_python_that_cannot_answer_is_rebuilt(self) -> None:
+        self.add_uv()
+        self.existing_env("", ready=True)
+        self.assert_ready(self.run_script())
+        self.assertTrue(any(call.startswith("uv venv --no-config") for call in self.uv_calls()))
+
+    def test_interrupted_build_is_rebuilt(self) -> None:
+        # uv made the environment, then the run stopped: pyvenv.cfg, no ready file.
+        self.add_uv()
+        self.env.mkdir(parents=True)
+        (self.env / "pyvenv.cfg").write_text("home = /x\n", encoding="utf-8")
+        (self.env / "half.txt").write_text("half\n", encoding="utf-8")
+        self.assert_ready(self.run_script())
+        self.assertFalse((self.env / "half.txt").exists())
+
+    def test_empty_environment_folder_is_used(self) -> None:
+        self.add_uv()
+        self.env.mkdir(parents=True)
+        self.assert_ready(self.run_script())
 
     def test_linked_environment_folder_is_removed_without_its_target(self) -> None:
         self.add_uv()
@@ -317,7 +368,7 @@ class RerunTests(SetupScriptCase):
 class FailureTests(SetupScriptCase):
     def test_failed_verification_leaves_no_ready_file(self) -> None:
         self.add_uv()
-        self.extra_env["STANDIN_BUILD_ANSWER"] = f"3.13.14 0.6.0 {ARCHIVE}"
+        self.extra_env["STANDIN_BUILD_ANSWER"] = f"3.13.14 {MACHINE} 0.6.0 {ARCHIVE}"
         self.assert_failed(self.run_script(), "failed", "verify")
 
     def test_py_xcore_that_does_not_load_fails_at_verify(self) -> None:
@@ -339,7 +390,7 @@ class FailureTests(SetupScriptCase):
         # An old, complete environment of another version: the rebuild fails,
         # so no ready file may remain from the old one.
         self.add_uv()
-        self.existing_env(f"3.13.14 0.6.0 {ARCHIVE}", ready=True)
+        self.existing_env(f"3.13.14 {MACHINE} 0.6.0 {ARCHIVE}", ready=True)
         self.extra_env["STANDIN_FAIL"] = "pip"
         self.assert_failed(self.run_script(), "failed", "pyxcore")
 
@@ -369,6 +420,17 @@ class FailureTests(SetupScriptCase):
         self.assertEqual(values, {})
         self.assertFalse(self.home.exists())
 
+    def test_relative_or_tilde_folder_is_refused(self) -> None:
+        self.add_uv()
+        for home in ("relative/stdata", "~/stdata", "./stdata"):
+            with self.subTest(home=home):
+                values = self.run_script(str(self.status), home, PYTHON, ARCHIVE, PYXCORE,
+                                         self.missing_installer())
+                self.assertEqual((values["status"], values["step"]), ("failed", "arguments"))
+        self.assertEqual(self.uv_calls(), [])
+        self.assertEqual(sorted(path.name for path in self.root.iterdir()),
+                         ["bin", "user home"])
+
     def test_other_system_is_refused(self) -> None:
         self.add_uv()
         write_program(self.bin / "uname", "#!/bin/sh\necho Linux\n")
@@ -376,6 +438,65 @@ class FailureTests(SetupScriptCase):
         self.assertEqual((values["status"], values["step"]), ("unsupported_system", "system"))
         self.assertFalse(self.env.exists())
         self.assertEqual(self.uv_calls(), [])
+
+
+class OwnFoldersTests(SetupScriptCase):
+    """Setup deletes only what it made, and one setup runs at a time."""
+
+    def assert_refused(self, values: dict[str, str], step: str) -> None:
+        self.assertEqual((values["status"], values["step"]), ("failed", step), values)
+        self.assertEqual(values["python_exec"], "")
+        self.assertFalse(any(call.startswith("uv venv --no-config") for call in self.uv_calls()))
+
+    def test_users_own_cache_folder_is_kept(self) -> None:
+        self.add_uv()
+        (self.home / "cache").mkdir(parents=True)
+        (self.home / "cache" / "data.csv").write_text("keep\n", encoding="utf-8")
+        self.assert_refused(self.run_script(), "not_ours")
+        self.assertEqual((self.home / "cache" / "data.csv").read_text(encoding="utf-8"), "keep\n")
+        self.assertFalse((self.home / "setup.lock").exists())
+        self.assertIn("was not made by setup",
+                      (self.home / "setup.log").read_text(encoding="utf-8"))
+
+    def test_users_own_python_folder_is_kept(self) -> None:
+        self.add_uv()
+        self.env.mkdir(parents=True)
+        (self.env / "analysis.py").write_text("print(1)\n", encoding="utf-8")
+        self.assert_refused(self.run_script(), "not_ours")
+        self.assertEqual(sorted(path.name for path in self.env.iterdir()), ["analysis.py"])
+        self.assertFalse((self.home / "cache").exists())
+
+    def test_python_that_is_a_file_is_kept(self) -> None:
+        self.add_uv()
+        self.home.mkdir()
+        self.env.write_text("a file\n", encoding="utf-8")
+        self.assert_refused(self.run_script(), "not_ours")
+        self.assertEqual(self.env.read_text(encoding="utf-8"), "a file\n")
+
+    def test_second_setup_at_the_same_time_is_refused(self) -> None:
+        # Another setup is running: its lock and its cache are left alone.
+        self.add_uv()
+        (self.home / "setup.lock").mkdir(parents=True)
+        (self.home / "cache").mkdir()
+        (self.home / "cache" / "stdata360-cache").write_text("", encoding="utf-8")
+        (self.home / "cache" / "in-use").write_text("", encoding="utf-8")
+        self.assert_refused(self.run_script(), "busy")
+        self.assertTrue((self.home / "setup.lock").is_dir())
+        self.assertTrue((self.home / "cache" / "in-use").exists())
+        self.assertEqual(self.uv_calls(), [])
+
+    def test_lock_is_removed_after_a_failure(self) -> None:
+        self.add_uv()
+        self.extra_env["STANDIN_FAIL"] = "pip"
+        self.assert_failed(self.run_script(), "failed", "pyxcore")
+        self.assertFalse((self.home / "setup.lock").exists())
+
+    def test_cache_is_removed_before_the_final_check(self) -> None:
+        # uv may link files into its cache. The check runs on the Python as it
+        # stays, after the cache is gone.
+        script = SCRIPT.read_text(encoding="utf-8")
+        body = script.split("# ---- Build ----", 1)[1]
+        self.assertLess(body.index("remove_cache"), body.index("describe "))
 
 
 class ScriptTextTests(unittest.TestCase):

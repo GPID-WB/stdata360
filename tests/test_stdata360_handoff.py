@@ -115,6 +115,13 @@ class TestedOrNotTests(unittest.TestCase):
         result = assess(pyxcore_commit="", pyxcore_url="")
         self.assertEqual((result.failure, result.warning), ("", "source_unknown"))
 
+    def test_empty_tested_values_match_nothing(self) -> None:
+        result = handoff.assess_setup(
+            python_version="3.13.13", pyxcore_version="0.7.0", pyxcore_commit="",
+            pyxcore_url="", tested_python="3.13", tested_pyxcore_version="0.7.0",
+            tested_pyxcore_commit="", tested_pyxcore_archive="")
+        self.assertEqual((result.failure, result.warning), ("", "source_unknown"))
+
     def test_different_commit_passes_with_a_warning(self) -> None:
         result = assess(pyxcore_commit="0" * 40, pyxcore_url="")
         self.assertEqual((result.failure, result.warning), ("", "source_differs"))

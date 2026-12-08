@@ -10,7 +10,7 @@ This is a pilot: a first version for colleagues to try. It is not a release. It 
 - `stdata360 check` looks at your setup: Stata, the Python that Stata uses, and the Python library `py-xcore` (reusable Python code that you install into that Python). It contacts no service.
 - `stdata360 get` downloads one table from Data360 into a new frame. A frame is a separate table in Stata memory. It sits beside the data you already have open and does not replace them.
 
-The pilot runs only with `py-xcore` 0.7.0 and only against the Data360 test service, `https://idpms-qa.worldbank.org/disseminate/sdmx`. A test service is a version of the service kept for trials. It is not the production service that the public uses. Only `py-xcore` contacts Data360; Stata never does. `stdata360 setup` changes things only in its own folder, `~/.local/share/stdata360`; `stdata360` never changes your permanent Python setting or your Terminal settings. You need access to the test service.
+The pilot runs only with `py-xcore` 0.7.0 and only against the Data360 test service, `https://idpms-qa.worldbank.org/disseminate/sdmx`. A test service is a version of the service kept for trials. It is not the production service that the public uses. Only `py-xcore` contacts Data360; Stata never does. `stdata360 setup` installs only into its own folder, `~/.local/share/stdata360` (it also uses two short-lived files in Stata's temporary folder); `stdata360` never changes your permanent Python setting or your Terminal settings. You need access to the test service.
 
 **What to expect.** This version follows `py-xcore`, which is still in development. When the library becomes stable, `stdata360` will change too: its commands, options, stored results and the layout of the frame may all change, and do-files written for this version may need changes. After each update, read `help stdata360` again. What you can rely on now is `stdata360 check` and the Kenya example. Other queries may work but have not been tested. Please tell us what you try and what fails: see [If something fails](#if-something-fails).
 
@@ -55,12 +55,15 @@ What `stdata360 setup` does:
 - It contacts only `uv`'s installer site, `uv`'s Python downloads, PyPI (for the libraries `py-xcore` needs) and GitHub (for `py-xcore` itself). It never contacts Data360 and never starts Python in your Stata session.
 - It takes about 270 MB on disk. The first time it downloads about 100 to 200 MB and can take a few minutes; Stata shows no progress and waits until it is done.
 - It shows a short summary in Stata and adds a full log to `~/.local/share/stdata360/setup.log`.
-- Run again, it says "already set up" and changes nothing, unless the private Python is incomplete or holds another `py-xcore`; then it builds it again.
+- It builds a Python for the chip type Stata runs on (Apple Silicon or Intel).
+- Run again, it says "already set up" and changes nothing, unless the private Python is incomplete, is another Python version or chip type, or holds another `py-xcore`; then it builds it again.
+- Only one setup runs at a time in the folder. If Stata closed in the middle of a setup, setup may say another setup is running: delete `~/.local/share/stdata360/setup.lock` and type `stdata360 setup` again.
+- To use another folder, set the environment setting `STDATA360_HOME` to its full path (one that starts with `/`) before you start Stata. Use a folder for stdata360 only: setup deletes nothing it did not make, and stops if that folder holds a `python` or `cache` folder of yours.
 - To undo it, delete the folder `~/.local/share/stdata360`.
 
 After setup, `stdata360 check` and `stdata360 get` switch Stata to the private Python by themselves, for the session only, and say so. Stata can switch Python only before Python starts in a session. If Python has already started with another Python, they stop with code 8370: restart Stata and type the command again. If setup ran after Python had started, it asks you to restart Stata before `stdata360 check`. Setup never rebuilds a Python that Stata is using: if Stata already uses the private Python, it stops with code 8370 and changes nothing.
 
-If setup cannot install `uv`, it shows one line to type in Terminal, `curl -LsSf https://astral.sh/uv/install.sh | sh`, and asks you to type `stdata360 setup` again.
+If setup cannot install `uv`, it shows one line to type in Terminal, `curl -LsSf https://astral.sh/uv/install.sh | sh`, and asks you to type `stdata360 setup` again. This line is `uv`'s standard installer: it puts `uv` in its usual place and may add a line to your Terminal startup file. Setup itself does not.
 
 ### If setup is not available (Windows) or fails
 
@@ -115,7 +118,7 @@ On 3 December 2026 the test service returned 36 rows and 12 columns for this que
 
 ## If something fails
 
-Each planned failure shows a message and stops with its own return code, the number Stata shows as `r(#)`. After any failure nothing is left behind: no new frame, and your data, frames and settings are as before (except a switch to the private Python, which stays for the session).
+Each planned failure shows a message and stops with its own return code, the number Stata shows as `r(#)`. After any failure nothing is left behind: no new frame, and your data, frames and settings are as before (except a switch to the private Python, which stays for the session). A failed `stdata360 setup` can also leave a partly built folder `~/.local/share/stdata360` and its `setup.log`. A partly built Python is never used; type `stdata360 setup` again to rebuild it, or delete the folder.
 
 | Code | Name | Meaning |
 |------|------|---------|
@@ -129,7 +132,7 @@ Each planned failure shows a message and stops with its own return code, the num
 | 8366 | `download_failed` | The library reported an error. Its own error type and message are shown. |
 | 8367 | `transfer_failed` | The table could not be copied exactly: a column that is not text, a missing cell, a text longer than 2045 bytes, a text with a NUL character (an invisible character with code 0), a column name that is not valid, reserved by Stata (such as `_all`) or repeated, row labels that are not plain row numbers, or a copy that failed or came out incomplete. |
 | 8368 | `setup_unavailable` | `stdata360 setup` runs on a Mac only, for now. The message shows the steps by hand. |
-| 8369 | `setup_failed` | `stdata360 setup` could not finish: `uv` could not be installed (the message shows the line to type in Terminal), an install step failed (the message names it), or the folder name holds a character setup cannot use. Details are in `setup.log`. |
+| 8369 | `setup_failed` | `stdata360 setup` could not finish: `uv` could not be installed (the message shows the line to type in Terminal), an install step failed (the message names it), the folder name holds a character setup cannot use or is not a full path, another setup is running in the same folder, the folder holds a `python` or `cache` folder that setup did not make, or Stata cannot find your home folder or write a temporary file. Details are in `setup.log`. |
 | 8370 | `python_other_started` | Python has already started in this Stata session, so Stata cannot switch Python now. Restart Stata and type the command again. Nothing was changed. |
 | 7102 | (none) | Stata's own code for an unexpected Python error. This is a defect: please report it. |
 
