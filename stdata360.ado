@@ -2,17 +2,21 @@
 // stdata360: download World Bank Data360 data into Stata (pilot).
 //
 // Only the Python library py-xcore contacts Data360. This file owns the
-// command's options, the setup messages and the return codes. It installs
-// nothing and changes no setting.
+// command's options, the setup messages and the return codes. It never
+// changes the user's permanent Python setting. stdata360 setup (Mac) installs
+// a private Python with py-xcore into stdata360's own folder and nowhere else;
+// check and get then switch to that Python for the session only.
 //
 // Layout of this file:
-//   1. stdata360            the command: sends each subcommand to its program
-//   2. stdata360_settings   the pilot placeholders, all in one place
-//   3. stdata360_fail       the return codes of planned failures, all in one place
-//   4. stdata360_check      the setup check
-//   5. stdata360_guidance   the setup messages
-//   6. stdata360_get        the download into a new frame
-//   7. small helpers
+//   1. stdata360               the command: sends each subcommand to its program
+//   2. stdata360_settings      the pilot placeholders, all in one place
+//   3. stdata360_fail          the return codes of planned failures, all in one place
+//   4. stdata360_check         the setup check, with the switch to the private Python
+//   5. stdata360_setup         the private Python (Mac)
+//   6. stdata360_guidance      the setup messages
+//   7. stdata360_get           the download into a new frame
+//   8. small helpers           version numbers, where the private Python is
+//   9. stdata360_setup_script  the setup script, written to a file at run time
 
 * ---- 1. The command ----------------------------------------------------------
 
@@ -27,12 +31,15 @@ program define stdata360, rclass
     else if `"`macval(subcommand)'"' == "get" {
         stdata360_get `macval(rest)'
     }
+    else if `"`macval(subcommand)'"' == "setup" {
+        stdata360_setup `macval(rest)'
+    }
     else if `"`macval(subcommand)'"' == "" {
-        display as error "stdata360: type stdata360 check or stdata360 get."
+        display as error "stdata360: type stdata360 setup, stdata360 check or stdata360 get."
         exit 198
     }
     else {
-        display as error `"stdata360: "`macval(subcommand)'" is not a subcommand. Type stdata360 check or stdata360 get."'
+        display as error `"stdata360: "`macval(subcommand)'" is not a subcommand. Type stdata360 setup, stdata360 check or stdata360 get."'
         exit 198
     }
     return add
@@ -75,6 +82,10 @@ program define stdata360_settings, rclass
     return local home_default ".local/share/stdata360"
     return local uv_installer "https://astral.sh/uv/install.sh"
     return local ready_file "stdata360-ready"
+    // Is this a Mac? Stata opened from the Dock says c(os) is MacOSX; Stata
+    // started in a terminal or in batch mode says Unix, and its machine type
+    // starts with Mac.
+    return scalar mac = ("`c(os)'" == "MacOSX" | substr("`c(machine_type)'", 1, 3) == "Mac")
 end
 
 * ---- 3. Return codes of planned failures -------------------------------------
@@ -106,6 +117,9 @@ end
 // Reports the setup or says exactly what to fix. Contacts no service.
 // The guidance is shown as error text, so it also shows when another
 // subcommand runs this check quietly.
+// When stdata360 setup has made a complete private Python (its ready file
+// exists) and Python has not started yet, the check first switches Stata to
+// that Python, for this session only (never "permanently").
 
 program define stdata360_check, rclass
     version 16
@@ -117,6 +131,33 @@ program define stdata360_check, rclass
     foreach name in version pyxcore_version pyxcore_commit pyxcore_archive ///
         endpoint python_min python_max python_tested {
         local `name' `"`r(`name')'"'
+    }
+
+    // Switch to stdata360's private Python, if setup made a complete one.
+    // Stata can switch only before Python starts, so this comes first.
+    stdata360_private_python
+    local private `"`r(exec)'"'
+    if `"`private'"' != "" {
+        capture python query
+        local query_rc = _rc
+        local started 0
+        local current
+        if `query_rc' == 0 {
+            local started = r(initialized)
+            local current `"`r(execpath)'"'
+            local current_version `"`r(version)'"'
+        }
+        if inlist(`query_rc', 0, 111) & `"`current'"' != `"`private'"' {
+            if `started' {
+                stdata360_guidance python_other_started `"`current_version'"' ///
+                    `"`current'"' 1 `"`private'"' check
+                stdata360_fail python_other_started
+            }
+            python set exec `"`private'"'
+            // noisily: get runs this check quietly, and the user should still
+            // see which Python is used.
+            noisily display as text `"Using stdata360's private Python for this session: `private'"'
+        }
     }
 
     // Does Stata find a Python? Code 111 means it finds none.
@@ -228,30 +269,205 @@ program define stdata360_check, rclass
     return local version "`version'"
 end
 
-* ---- 5. Setup messages -------------------------------------------------------
+* ---- 5. stdata360 setup -------------------------------------------------------
+// Makes a private Python with the tested py-xcore in stdata360's own folder
+// (Mac only): <home>/python, with Python itself in <home>/pythons. <home> is
+// ~/.local/share/stdata360, or $STDATA360_HOME when that is set (tests).
+// The shell steps run in a script that section 9 writes to a temporary file.
+// Stata's shell command reports no exit status, so the script's only result
+// is a status file that this program reads. All values reach the script as
+// quoted arguments, so the shell line holds no dollar sign (Stata would read
+// it as a global macro). This program never starts Python: the only Python
+// command it runs is python query.
+
+program define stdata360_setup, rclass
+    version 16
+    if `"`macval(0)'"' != "" {
+        display as error "stdata360 setup takes no arguments and no options."
+        exit 198
+    }
+    stdata360_settings
+    foreach name in private_python pyxcore_archive pyxcore_version uv_installer {
+        local `name' `"`r(`name')'"'
+    }
+    if !`r(mac)' {
+        stdata360_guidance setup_unavailable
+        stdata360_fail setup_unavailable
+    }
+
+    // The folder. Refuse characters that the shell line cannot carry safely.
+    // The unsafe test comes before the name is used in any Stata line.
+    stdata360_private_python
+    if "`r(unsafe)'" == "1" {
+        display as error "stdata360: setup cannot use its folder, because the folder's name holds a"
+        display as error "  double quote, a dollar sign, a backtick, a backslash or a line break."
+        display as error "  The folder is ~/.local/share/stdata360, or STDATA360_HOME when that is set."
+        display as error "  Nothing was changed."
+        stdata360_fail setup_failed
+    }
+    local home `"`r(home)'"'
+    local private_path `"`r(path)'"'
+    if `"`home'"' == "" {
+        display as error "stdata360: setup cannot find your home folder (the HOME setting is empty)."
+        display as error "  Nothing was changed."
+        stdata360_fail setup_failed
+    }
+    local log `"`home'/setup.log"'
+
+    // Is Python running already? python query does not start it.
+    capture python query
+    local started 0
+    if _rc == 0 {
+        local started = r(initialized)
+        local current `"`r(execpath)'"'
+        local current_version `"`r(version)'"'
+    }
+    if `started' & `"`current'"' == `"`private_path'"' {
+        stdata360_guidance python_other_started `"`current_version'"' ///
+            `"`current'"' 1 `"`private_path'"' setup
+        stdata360_fail python_other_started
+    }
+
+    // Write the script to a temporary file.
+    tempfile script status
+    capture stdata360_setup_script `"`script'"'
+    if _rc {
+        display as error "stdata360: setup could not write its script to a temporary file:"
+        display as error `"  `script'"'
+        display as error "  Nothing was changed."
+        stdata360_fail setup_failed
+    }
+
+    display as text `"Setting up a private Python for stdata360 in `home'."'
+    display as text "The first time, this downloads about 100 to 200 MB and can take a few minutes."
+    display as text "Stata waits until it is done."
+    shell /bin/sh "`script'" "`status'" "`home'" "`private_python'" "`pyxcore_archive'" "`pyxcore_version'" "`uv_installer'"
+
+    // Read the status file: key=value lines.
+    foreach key in status step uv python_exec python_version pyxcore_version {
+        local s_`key'
+    }
+    capture confirm file `"`status'"'
+    if _rc {
+        display as error "stdata360: setup did not finish: its script left no result."
+        display as error `"  The log, if any, is `log'"'
+        stdata360_fail setup_failed
+    }
+    tempname fh
+    file open `fh' using `"`status'"', read text
+    file read `fh' line
+    while r(eof) == 0 {
+        local equals = strpos(`"`macval(line)'"', "=")
+        if `equals' > 1 {
+            local key = substr(`"`macval(line)'"', 1, `equals' - 1)
+            if inlist("`key'", "status", "step", "uv", "python_exec", ///
+                "python_version", "pyxcore_version") {
+                local s_`key' = substr(`"`macval(line)'"', `equals' + 1, .)
+            }
+        }
+        file read `fh' line
+    }
+    file close `fh'
+
+    if inlist("`s_status'", "ready", "already") {
+        if "`s_status'" == "ready" {
+            display as text "stdata360 setup: the private Python is ready."
+        }
+        else {
+            display as text "stdata360 setup: already set up. Nothing was changed."
+        }
+        display as text `"  Python `s_python_version' at `s_python_exec'"'
+        display as text "  py-xcore `s_pyxcore_version'"
+        display as text `"  Log: `log'"'
+        if `started' {
+            display as text "  Python has already started in this Stata session. Restart Stata"
+            display as text "  before stdata360 check or stdata360 get."
+        }
+        else {
+            display as text "  Next: type stdata360 check"
+        }
+        return scalar restart_needed = `started'
+        return local uv `"`s_uv'"'
+        return local log `"`log'"'
+        return local pyxcore_version "`s_pyxcore_version'"
+        return local python_version "`s_python_version'"
+        return local python_exec `"`s_python_exec'"'
+        return local home `"`home'"'
+        return local status "`s_status'"
+        exit
+    }
+    if "`s_status'" == "unsupported_system" {
+        stdata360_guidance setup_unavailable
+        stdata360_fail setup_unavailable
+    }
+    if "`s_status'" == "uv_unavailable" {
+        display as error "stdata360: setup could not install uv, the tool that installs Python."
+        display as error "  What to do:"
+        display as error "    1. In Terminal, not in Stata, type this one line:"
+        display as error `"           curl -LsSf `uv_installer' | sh"'
+        display as error "    2. Then type in Stata:"
+        display as error "           stdata360 setup"
+        display as error `"  Details are in the log: `log'"'
+    }
+    else if "`s_status'" == "failed" {
+        local step_python   "making the Python environment"
+        local step_pyxcore  "installing py-xcore `pyxcore_version'"
+        local step_verify   "checking that py-xcore `pyxcore_version' loads"
+        local step_ready    "writing the ready file"
+        local step_folder   "creating the folder"
+        local step_log      "writing the log"
+        local step_arguments "reading its arguments"
+        local what "`step_`s_step''"
+        if "`what'" == "" local what "step `s_step'"
+        display as error "stdata360: setup failed while `what'."
+        display as error `"  Details are in the log: `log'"'
+        display as error "  Type stdata360 setup again to retry. It starts over and builds the"
+        display as error "  private Python again."
+    }
+    else {
+        display as error `"stdata360: setup ended with an unknown result (`s_status')."'
+        display as error `"  Details are in the log: `log'"'
+    }
+    stdata360_fail setup_failed
+end
+
+* ---- 6. Setup messages -------------------------------------------------------
 // One message per setup failure: what was found, what is needed, and the
 // exact next command. Every line is error text. The commands shown here are
 // for the user to type; this file never runs them.
 // Arguments: the failure, the Python version and path that Stata reports,
-// whether Python has started (0 or 1), and what was found: the handoff's
-// version, the library's version, or Python's own error text.
+// whether Python has started (0 or 1), what was found (the handoff's version,
+// the library's version, Python's own error text, or the private Python's
+// path), and for python_other_started the form: check or setup.
 
 program define stdata360_guidance
     version 16
-    args failure pyversion pyexec started found
+    args failure pyversion pyexec started found form
     stdata360_settings
-    foreach name in version pyxcore_version pyxcore_commit pyxcore_source ///
+    foreach name in version pyxcore_version pyxcore_archive ///
         python_min python_max python_tested {
         local `name' `"`r(`name')'"'
     }
     local range "Python `python_min' to `python_max'"
     local tested "Python `python_tested' is the tested version"
+    // On a Mac, stdata360 setup is the easiest fix for a missing or unusable
+    // Python or py-xcore.
+    local easiest = r(mac)
+    local manual_install `"uv pip install --python "`pyexec'" 'py-xcore @ `pyxcore_archive''"'
+    stdata360_private_python
+    local home "its own folder"
+    if "`r(unsafe)'" != "1" & `"`r(home)'"' != "" local home `"`r(home)'"'
+    if `easiest' {
+        if "`started'" == "1" local after "Then restart Stata and type stdata360 check."
+        else local after "Then type stdata360 check."
+    }
 
     if "`failure'" == "python_unavailable" {
         display as error "stdata360: Stata finds no Python on this computer."
         display as error "  Found:   no Python. Stata's own check (python query) returned code 111."
         display as error "  Needed:  `range' that Stata can find. `tested'."
         display as error "  What to do:"
+        stdata360_guidance_easiest `easiest' `"`after'"' `pyxcore_version'
         display as error "    1. Install `range' yourself. `tested'."
         display as error "    2. Start a new Stata session and type:"
         display as error `"           python set exec "<full path to python>""'
@@ -266,6 +482,7 @@ program define stdata360_guidance
         display as error `"  Found:   Python `pyversion' at `pyexec'"'
         display as error "  Needed:  `range'. `tested'."
         display as error "  What to do:"
+        stdata360_guidance_easiest `easiest' `"`after'"' `pyxcore_version'
         if `started' {
             display as error "    1. Python has already started in this Stata session. Restart Stata first,"
             display as error "       then type:"
@@ -319,10 +536,10 @@ program define stdata360_guidance
             display as error "  Needed:  py-xcore `pyxcore_version'. It is the only version this pilot runs with."
         }
         display as error "  What to do:"
+        stdata360_guidance_easiest `easiest' `"`after'"' `pyxcore_version'
         display as error "    1. In a terminal, not in Stata (on Windows, in PowerShell), install the"
-        display as error "       tested version into that Python. You need access to the library's"
-        display as error "       GitHub repository:"
-        display as error `"           uv pip install --python "`pyexec'" 'py-xcore @ git+`pyxcore_source'@`pyxcore_commit''"'
+        display as error "       tested version into that Python:"
+        display as error `"           `manual_install'"'
         display as error "    2. Restart Stata, then type:"
         display as error "           stdata360 check"
         display as error "  If py-xcore `pyxcore_version' is in another Python, restart Stata and point Stata to it:"
@@ -330,15 +547,63 @@ program define stdata360_guidance
         display as error "  Stata must be restarted for that, because Python has already started in"
         display as error "  this session."
     }
+    else if "`failure'" == "python_other_started" & "`form'" == "setup" {
+        display as error "stdata360: Stata is using stdata360's private Python. Restart Stata, then"
+        display as error "  type stdata360 setup. Nothing was changed."
+        display as error `"  Found:   Python `pyversion' at `pyexec', already started in this session."'
+        display as error "  Setup never rebuilds a Python that Stata is using, and Stata cannot stop"
+        display as error "  Python once it has started in a session."
+    }
+    else if "`failure'" == "python_other_started" {
+        display as error "stdata360: Python has already started in this Stata session, with a"
+        display as error "  different Python than stdata360's private Python."
+        display as error `"  Found:   Python `pyversion' at `pyexec'"'
+        display as error `"  Needed:  stdata360's private Python at `found'"'
+        display as error "  What to do:"
+        display as error "    1. Restart Stata, then type:"
+        display as error "           stdata360 check"
+        display as error "  Stata cannot switch Python once Python has started in a session. In a"
+        display as error "  new session, stdata360 switches to its private Python by itself."
+        display as error "  Nothing was changed."
+    }
+    else if "`failure'" == "setup_unavailable" {
+        display as error "stdata360: stdata360 setup works on a Mac only, for now."
+        display as error "  Found:   `c(os)', `c(machine_type)'"
+        display as error "  What to do: set up Python by hand, as the help file (help stdata360,"
+        display as error `"  "If setup is not available or fails") and the README describe:"'
+        display as error "    1. Install `range'. `tested'."
+        display as error "    2. In a terminal, not in Stata (on Windows, in PowerShell), install"
+        display as error "       py-xcore `pyxcore_version' into that Python:"
+        display as error `"           uv pip install --python "<full path to python>" 'py-xcore @ `pyxcore_archive''"'
+        display as error "    3. Start a new Stata session and type:"
+        display as error `"           python set exec "<full path to python>""'
+        display as error `"       Add ", permanently" if Stata should remember it."'
+        display as error "    4. Type:"
+        display as error "           stdata360 check"
+    }
     else {
         display as error "stdata360: no message is defined for `failure'."
         exit 197
     }
-    display as error "  stdata360 installs nothing and changes no setting. You run these commands"
-    display as error "  yourself."
+    display as error "  stdata360 never changes your permanent Python setting. stdata360 setup"
+    display as error `"  installs only into `home'."'
 end
 
-* ---- 6. stdata360 get --------------------------------------------------------
+// The first lines of a setup message on a Mac: stdata360 setup is the
+// easiest fix. Arguments: whether to show them (0 or 1), the sentence on what
+// to do next, and the py-xcore version.
+program define stdata360_guidance_easiest
+    version 16
+    args show after pyxcore_version
+    if `show' {
+        display as error "    Easiest: type stdata360 setup"
+        display as error "       It makes a private Python with py-xcore `pyxcore_version' for stdata360."
+        display as error "       `after'"
+        display as error "    Or set up Python by hand:"
+    }
+end
+
+* ---- 7. stdata360 get --------------------------------------------------------
 // Downloads one table through py-xcore and copies it into a new frame.
 // Order of work:
 //   1. read the options; check the frame name and that the frame does not
@@ -439,7 +704,7 @@ program define stdata360_get, rclass
     return local frame "`frame'"
 end
 
-* ---- 7. Small helpers --------------------------------------------------------
+* ---- 8. Small helpers --------------------------------------------------------
 
 // Turn a version such as 3.13.13 into the number 3013: major and minor only.
 // The number is missing when the text is not a version.
@@ -448,4 +713,242 @@ program define stdata360_version_number, rclass
     args text
     tokenize `"`text'"', parse(".")
     return scalar number = real("`1'") * 1000 + real("`3'")
+end
+
+// Where stdata360's private Python is. Returns:
+//   r(home)    the folder: $STDATA360_HOME if set, else ~/.local/share/stdata360
+//              (without a trailing slash); empty if neither can be found
+//   r(path)    <home>/python/bin/python, whether or not it exists
+//   r(exec)    the same path, but only when that file and the ready file both
+//              exist, on a Mac, in a folder whose name is safe; otherwise empty.
+//              A half-built folder has no ready file, so it is never used.
+//   r(unsafe)  1 when the folder's name holds a character that the setup
+//              script's shell line cannot carry safely
+// The environment values are only stored and then read by Mata, so no
+// macro text inside them is expanded.
+program define stdata360_private_python, rclass
+    version 16
+    stdata360_settings
+    local home_default `"`r(home_default)'"'
+    local ready_file `"`r(ready_file)'"'
+    local mac = r(mac)
+    local env_home : environment STDATA360_HOME
+    local env_user : environment HOME
+    mata: st_local("home", stdata360_home(st_local("env_home"), st_local("env_user"), st_local("home_default")))
+    mata: st_local("unsafe", strofreal(stdata360_unsafe(st_local("home"))))
+    local path
+    local exec
+    if `"`macval(home)'"' != "" & !`unsafe' {
+        local path `"`home'/python/bin/python"'
+        capture confirm file `"`path'"'
+        local found_exec = (_rc == 0)
+        capture confirm file `"`home'/python/`ready_file'"'
+        local found_ready = (_rc == 0)
+        if `found_exec' & `found_ready' & `mac' {
+            local exec `"`path'"'
+        }
+    }
+    return local unsafe "`unsafe'"
+    return local exec `"`exec'"'
+    return local path `"`path'"'
+    return local home `"`macval(home)'"'
+end
+
+mata:
+string scalar stdata360_home(string scalar env_home, string scalar env_user,
+    string scalar home_default)
+{
+    string scalar home
+    home = env_home
+    if (home == "") {
+        if (env_user == "") return("")
+        home = env_user + "/" + home_default
+    }
+    while (strlen(home) > 1 & substr(home, -1, 1) == "/") {
+        home = substr(home, 1, strlen(home) - 1)
+    }
+    return(home)
+}
+
+real scalar stdata360_unsafe(string scalar home)
+{
+    real scalar i
+    string rowvector refused
+    refused = (char(34), char(36), char(96), char(92), char(10), char(13))
+    for (i = 1; i <= cols(refused); i++) {
+        if (strpos(home, refused[i])) return(1)
+    }
+    return(0)
+}
+end
+
+* ---- 9. The setup script (Mac) ----------------------------------------------
+// stdata360_setup_script <file>: write the setup script to <file>.
+// net install does not copy .sh files, so the script travels inside this
+// file. The reference copy is stdata360_setup.sh in the project, which is
+// not installed. Each line between BEGIN and END writes one line of it.
+// Every dollar sign is written as \$, so that Stata does not read it as a
+// global macro; the script holds no backtick and no double quote followed by
+// an apostrophe, which Stata would read as its own syntax.
+// Do not edit these lines by hand: edit stdata360_setup.sh, then run
+//     python tests/setup_script_copy.py --update
+// A unit test checks that the two copies are identical.
+
+program define stdata360_setup_script
+    version 16
+    args file
+    tempname fh
+    file open `fh' using `"`file'"', write text replace
+    // BEGIN stdata360_setup.sh
+    file write `fh' `"#!/bin/sh"' _n
+    file write `fh' `"# stdata360 setup (Mac): make a private Python with py-xcore for stdata360."' _n
+    file write `fh' `"#"' _n
+    file write `fh' `"# This is the reference copy, kept in the project and not installed."' _n
+    file write `fh' `"# stdata360.ado holds the copy that users run (program stdata360_setup_script),"' _n
+    file write `fh' `"# because net install does not copy .sh files. A unit test keeps the two"' _n
+    file write `fh' `"# copies identical. Rules for this file: no backtick character, and no double"' _n
+    file write `fh' `"# quote followed by an apostrophe, because Stata would read either as its own"' _n
+    file write `fh' `"# syntax. In the ado-file copy, every dollar sign is written with a backslash."' _n
+    file write `fh' `"#"' _n
+    file write `fh' `"# Usage:"' _n
+    file write `fh' `"#   /bin/sh stdata360_setup.sh <status file> <home> <python version>"' _n
+    file write `fh' `"#       <py-xcore address> <py-xcore version> <uv installer address>"' _n
+    file write `fh' `"#"' _n
+    file write `fh' `"# The only result is the status file: key=value lines, written under a"' _n
+    file write `fh' `"# temporary name and renamed at the end. The script always exits 0, because"' _n
+    file write `fh' `"# Stata's shell command does not report an exit status."' _n
+    file write `fh' `"# Everything is written inside <home>; no shell profile and no Stata setting"' _n
+    file write `fh' `"# is changed. Contacts: uv's installer site (only when no usable uv is found),"' _n
+    file write `fh' `"# uv's Python downloads, PyPI and the py-xcore address."' _n
+    file write `fh' `""' _n
+    file write `fh' `"set -u"' _n
+    file write `fh' `""' _n
+    file write `fh' `"status_file=\${1:-}"' _n
+    file write `fh' `"home=\${2:-}"' _n
+    file write `fh' `"python_version=\${3:-}"' _n
+    file write `fh' `"pyxcore_url=\${4:-}"' _n
+    file write `fh' `"pyxcore_version=\${5:-}"' _n
+    file write `fh' `"installer_url=\${6:-}"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# Stata opened from the Dock does not get Terminal's PATH, so the places where"' _n
+    file write `fh' `"# uv usually lives are listed here. STDATA360_SETUP_PATH replaces the list; the"' _n
+    file write `fh' `"# tests use it to hide the uv of the computer they run on."' _n
+    file write `fh' `"PATH=\${STDATA360_SETUP_PATH:-/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:\${HOME:-/nonexistent}/.local/bin:\${HOME:-/nonexistent}/.cargo/bin}"' _n
+    file write `fh' `"export PATH"' _n
+    file write `fh' `""' _n
+    file write `fh' `"log="""' _n
+    file write `fh' `"uv="""' _n
+    file write `fh' `"python_exec="""' _n
+    file write `fh' `"found_python="""' _n
+    file write `fh' `"found_pyxcore="""' _n
+    file write `fh' `""' _n
+    file write `fh' `"# finish <status> [<step>]: write the status file and stop. Always exit 0."' _n
+    file write `fh' `"finish() {"' _n
+    file write `fh' `"    case "\$1" in"' _n
+    file write `fh' `"        failed|uv_unavailable)"' _n
+    file write `fh' `"            if [ -n "\$home" ]; then rm -rf -- "\$home/cache"; fi"' _n
+    file write `fh' `"            ;;"' _n
+    file write `fh' `"    esac"' _n
+    file write `fh' `"    {"' _n
+    file write `fh' `"        printf 'status=%s\n' "\$1""' _n
+    file write `fh' `"        printf 'step=%s\n' "\${2:-}""' _n
+    file write `fh' `"        printf 'uv=%s\n' "\$uv""' _n
+    file write `fh' `"        printf 'python_exec=%s\n' "\$python_exec""' _n
+    file write `fh' `"        printf 'python_version=%s\n' "\$found_python""' _n
+    file write `fh' `"        printf 'pyxcore_version=%s\n' "\$found_pyxcore""' _n
+    file write `fh' `"        printf 'log=%s\n' "\$log""' _n
+    file write `fh' `"        printf 'home=%s\n' "\$home""' _n
+    file write `fh' `"    } > "\$status_file.tmp" 2>/dev/null"' _n
+    file write `fh' `"    mv -f -- "\$status_file.tmp" "\$status_file" 2>/dev/null"' _n
+    file write `fh' `"    exit 0"' _n
+    file write `fh' `"}"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# usable_uv <program>: can this uv make an environment with its own Python?"' _n
+    file write `fh' `"# Tested by asking for the option, not by comparing version numbers."' _n
+    file write `fh' `"usable_uv() {"' _n
+    file write `fh' `"    [ -n "\$1" ] && [ -x "\$1" ] && "\$1" venv --help 2>/dev/null | grep -q -e --managed-python"' _n
+    file write `fh' `"}"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# describe <python>: print the Python version, the py-xcore version and the"' _n
+    file write `fh' `"# address py-xcore was installed from (empty unless it came from an archive)."' _n
+    file write `fh' `"describe() {"' _n
+    file write `fh' `"    "\$1" -I -c 'import importlib.metadata as m, json, platform, py_xcore; d = m.distribution("py-xcore"); r = json.loads(d.read_text("direct_url.json") or "{}"); print(platform.python_version(), d.version, r.get("url", "") if "archive_info" in r else "")'"' _n
+    file write `fh' `"}"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# ---- Arguments, folder and log ----"' _n
+    file write `fh' `"if [ -z "\$status_file" ]; then exit 0; fi"' _n
+    file write `fh' `"if [ "\$#" -ne 6 ]; then finish failed arguments; fi"' _n
+    file write `fh' `"for value in "\$home" "\$python_version" "\$pyxcore_url" "\$pyxcore_version" "\$installer_url"; do"' _n
+    file write `fh' `"    if [ -z "\$value" ]; then finish failed arguments; fi"' _n
+    file write `fh' `"done"' _n
+    file write `fh' `"mkdir -p -- "\$home" 2>/dev/null || finish failed folder"' _n
+    file write `fh' `"log=\$home/setup.log"' _n
+    file write `fh' `"{"' _n
+    file write `fh' `"    printf '\n==== stdata360 setup, %s\n' "\$(date '+%Y-%m-%d %H:%M:%S %z')""' _n
+    file write `fh' `"    printf 'home=%s\npython=%s\npy-xcore=%s %s\nPATH=%s\n' "\$home" "\$python_version" "\$pyxcore_version" "\$pyxcore_url" "\$PATH""' _n
+    file write `fh' `"} >> "\$log" 2>/dev/null || { log=""; finish failed log; }"' _n
+    file write `fh' `"exec >> "\$log" 2>&1"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# ---- System ----"' _n
+    file write `fh' `"if [ "\$(uname -s)" != "Darwin" ]; then finish unsupported_system system; fi"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# ---- uv ----"' _n
+    file write `fh' `"for candidate in "\$home/uv/uv" "\$(command -v uv 2>/dev/null)"; do"' _n
+    file write `fh' `"    if usable_uv "\$candidate"; then uv=\$candidate; break; fi"' _n
+    file write `fh' `"done"' _n
+    file write `fh' `"if [ -z "\$uv" ]; then"' _n
+    file write `fh' `"    echo "No usable uv found. Installing uv into \$home/uv with the official installer.""' _n
+    file write `fh' `"    installer=\$home/uv-installer.sh"' _n
+    file write `fh' `"    if ! /usr/bin/curl -fsSL -o "\$installer" "\$installer_url"; then"' _n
+    file write `fh' `"        rm -f -- "\$installer""' _n
+    file write `fh' `"        finish uv_unavailable uv"' _n
+    file write `fh' `"    fi"' _n
+    file write `fh' `"    if ! UV_UNMANAGED_INSTALL=\$home/uv UV_NO_MODIFY_PATH=1 /bin/sh "\$installer"; then"' _n
+    file write `fh' `"        rm -f -- "\$installer""' _n
+    file write `fh' `"        finish uv_unavailable uv"' _n
+    file write `fh' `"    fi"' _n
+    file write `fh' `"    rm -f -- "\$installer""' _n
+    file write `fh' `"    usable_uv "\$home/uv/uv" || finish uv_unavailable uv"' _n
+    file write `fh' `"    uv=\$home/uv/uv"' _n
+    file write `fh' `"fi"' _n
+    file write `fh' `"echo "uv: \$uv""' _n
+    file write `fh' `""\$uv" --version"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# ---- Already set up? ----"' _n
+    file write `fh' `"env=\$home/python"' _n
+    file write `fh' `"ready=\$env/stdata360-ready"' _n
+    file write `fh' `"expected="\$pyxcore_version \$pyxcore_url""' _n
+    file write `fh' `"if [ -f "\$ready" ] && [ -x "\$env/bin/python" ]; then"' _n
+    file write `fh' `"    found=\$(describe "\$env/bin/python") || found="""' _n
+    file write `fh' `"    if [ -n "\$found" ] && [ "\${found#* }" = "\$expected" ]; then"' _n
+    file write `fh' `"        python_exec=\$env/bin/python"' _n
+    file write `fh' `"        found_python=\${found%% *}"' _n
+    file write `fh' `"        found_pyxcore=\$pyxcore_version"' _n
+    file write `fh' `"        echo "Already set up: \$found""' _n
+    file write `fh' `"        finish already"' _n
+    file write `fh' `"    fi"' _n
+    file write `fh' `"    echo "The private Python differs from the one needed (found: \$found). Rebuilding.""' _n
+    file write `fh' `"fi"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# ---- Build ----"' _n
+    file write `fh' `"# No trailing slash: if the folder is a link, only the link is removed."' _n
+    file write `fh' `"rm -rf -- "\$env" || finish failed python"' _n
+    file write `fh' `"if ! UV_PYTHON_INSTALL_DIR=\$home/pythons UV_CACHE_DIR=\$home/cache "\$uv" venv --no-config --managed-python --python "\$python_version" "\$env"; then"' _n
+    file write `fh' `"    finish failed python"' _n
+    file write `fh' `"fi"' _n
+    file write `fh' `"if ! UV_PYTHON_INSTALL_DIR=\$home/pythons UV_CACHE_DIR=\$home/cache "\$uv" pip install --no-config --python "\$env/bin/python" "py-xcore @ \$pyxcore_url"; then"' _n
+    file write `fh' `"    finish failed pyxcore"' _n
+    file write `fh' `"fi"' _n
+    file write `fh' `"found=\$(describe "\$env/bin/python") || found="""' _n
+    file write `fh' `"echo "Installed: \$found""' _n
+    file write `fh' `"if [ -z "\$found" ] || [ "\${found#* }" != "\$expected" ]; then finish failed verify; fi"' _n
+    file write `fh' `"rm -rf -- "\$home/cache""' _n
+    file write `fh' `"python_exec=\$env/bin/python"' _n
+    file write `fh' `"found_python=\${found%% *}"' _n
+    file write `fh' `"found_pyxcore=\$pyxcore_version"' _n
+    file write `fh' `"# Last step: the ready file marks a complete private Python."' _n
+    file write `fh' `"printf 'pyxcore_version=%s\npyxcore_url=%s\n' "\$pyxcore_version" "\$pyxcore_url" > "\$ready" || finish failed ready"' _n
+    file write `fh' `"finish ready"' _n
+    // END stdata360_setup.sh
+    file close `fh'
 end

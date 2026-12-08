@@ -64,11 +64,23 @@ def report_with(reader, python_version: str = "3.13.13") -> dict[str, str]:
     return FakeMacro.values
 
 
-def command_code_lines() -> list[str]:
-    """Lines of the command that Stata runs: no comments and no messages."""
+def command_code_lines(*, with_script: bool = False) -> list[str]:
+    """Lines of the command that Stata runs: no comments and no messages.
+
+    The setup script's lines (``file write`` lines between the BEGIN and END
+    comments) are left out unless ``with_script`` is true: they are shell
+    text that the command writes to a file, not Stata commands.
+    """
     lines = []
+    in_script = False
     for raw in COMMAND_FILE.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
+        if line == "// BEGIN stdata360_setup.sh":
+            in_script = True
+        elif line == "// END stdata360_setup.sh":
+            in_script = False
+        if in_script and not with_script:
+            continue
         if line and not line.startswith(("//", "*", "display ")):
             lines.append(line)
     return lines
@@ -256,11 +268,12 @@ class PackageFileTests(unittest.TestCase):
         command = COMMAND_FILE.read_text(encoding="utf-8")
         self.assertIn("stdata360_check `macval(rest)'", command)
         self.assertIn("stdata360_get `macval(rest)'", command)
+        self.assertIn("stdata360_setup `macval(rest)'", command)
         self.assertIn("confirm new frame `macval(frame)'", command)
-        self.assertNotRegex(command, r"stdata360_(check|get) `rest'")
+        self.assertNotRegex(command, r"stdata360_(check|get|setup) `rest'")
         # Every use of the subcommand word goes through macval().
         self.assertNotIn("`subcommand'", command)
-        self.assertEqual(command.count("`macval(subcommand)'"), 4)
+        self.assertEqual(command.count("`macval(subcommand)'"), 5)
 
     def test_manifest_installs_the_three_package_files(self) -> None:
         manifest = (PACKAGE_ROOT / "stdata360.pkg").read_text(encoding="utf-8")
@@ -291,17 +304,33 @@ class PackageFileTests(unittest.TestCase):
             "setup_unavailable": "8368", "setup_failed": "8369", "python_other_started": "8370",
         })
 
-    def test_command_installs_nothing_and_changes_no_setting(self) -> None:
+    def test_command_changes_no_permanent_setting(self) -> None:
+        # The only setting the command changes is Python, for the session, in
+        # one place (the switch to the private Python). The only outside
+        # program it runs is the setup script, in one place.
         forbidden = re.compile(
             r"^(capture\s+|quietly\s+|noisily\s+)*"
             r"(set\s|python\s+set|sysdir\s|adopath\s|shell\b|xshell\b|winexec\b|!|net\s|ssc\s|"
             r"ado\s|copy\s|import\s|use\s+http)"
         )
         offending = [line for line in command_code_lines() if forbidden.search(line)]
-        self.assertEqual(offending, [])
+        self.assertEqual(offending, [
+            "python set exec `\"`private'\"'",
+            'shell /bin/sh "`script\'" "`status\'" "`home\'" "`private_python\'" '
+            '"`pyxcore_archive\'" "`pyxcore_version\'" "`uv_installer\'"',
+        ])
+        # pip appears only in message text, which is shown and never run.
         for line in command_code_lines():
+            if not line.startswith("local manual_install "):
+                self.assertNotIn("pip", line)
+        # Never "permanently", anywhere in the file: code, messages or script.
+        for line in command_code_lines(with_script=True):
             self.assertNotIn("permanently", line)
-            self.assertNotIn("pip", line)
+        source = COMMAND_FILE.read_text(encoding="utf-8")
+        code_permanently = [line for line in source.splitlines()
+                            if "permanently" in line and not line.strip().startswith(
+                                ("//", "display as error"))]
+        self.assertEqual(code_permanently, [])
 
     def test_handoff_imports_no_network_or_installer_library(self) -> None:
         tree = ast.parse((PACKAGE_ROOT / "stdata360_handoff.py").read_text(encoding="utf-8"))
