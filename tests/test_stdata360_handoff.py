@@ -24,17 +24,18 @@ finally:
 
 TESTED = {
     "tested_python": "3.13",
-    "tested_pyxcore_version": "0.6.0",
-    "tested_pyxcore_commit": "02d7589659aec550492b39661c94b267f1db6f85",
+    "tested_pyxcore_version": "0.7.0",
+    "tested_pyxcore_commit": "259d334fe409bf04cf3cab0674b1a3dd42be8ed4",
+    "tested_pyxcore_archive": "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip",
 }
 COMMAND_FILE = PACKAGE_ROOT / "stdata360.ado"
 
 
-def assess(python_version: str = "3.13.13", pyxcore_version: str = "0.6.0",
-           pyxcore_commit: str = TESTED["tested_pyxcore_commit"]):
+def assess(python_version: str = "3.13.13", pyxcore_version: str = "0.7.0",
+           pyxcore_commit: str = "", pyxcore_url: str = TESTED["tested_pyxcore_archive"]):
     return handoff.assess_setup(
         python_version=python_version, pyxcore_version=pyxcore_version,
-        pyxcore_commit=pyxcore_commit, **TESTED,
+        pyxcore_commit=pyxcore_commit, pyxcore_url=pyxcore_url, **TESTED,
     )
 
 
@@ -90,16 +91,39 @@ class TestedOrNotTests(unittest.TestCase):
             with self.subTest(version=version):
                 self.assertEqual(assess(python_version=version).note, "")
 
-    def test_unknown_commit_passes_with_a_warning(self) -> None:
-        result = assess(pyxcore_commit="")
-        self.assertEqual((result.failure, result.warning), ("", "commit_unknown"))
+    def test_tested_archive_address_is_accepted(self) -> None:
+        result = assess(pyxcore_commit="", pyxcore_url=TESTED["tested_pyxcore_archive"])
+        self.assertEqual((result.failure, result.warning), ("", ""))
+
+    def test_tested_commit_is_accepted(self) -> None:
+        result = assess(pyxcore_commit=TESTED["tested_pyxcore_commit"], pyxcore_url="")
+        self.assertEqual((result.failure, result.warning), ("", ""))
+
+    def test_unknown_source_passes_with_a_warning(self) -> None:
+        result = assess(pyxcore_commit="", pyxcore_url="")
+        self.assertEqual((result.failure, result.warning), ("", "source_unknown"))
 
     def test_different_commit_passes_with_a_warning(self) -> None:
-        result = assess(pyxcore_commit="0" * 40)
-        self.assertEqual((result.failure, result.warning), ("", "commit_differs"))
+        result = assess(pyxcore_commit="0" * 40, pyxcore_url="")
+        self.assertEqual((result.failure, result.warning), ("", "source_differs"))
+
+    def test_different_archive_passes_with_a_warning(self) -> None:
+        for url in ("https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.6.0.zip",
+                    "https://example.org/py-xcore-0.7.0.zip",
+                    TESTED["tested_pyxcore_archive"] + "/"):
+            with self.subTest(url=url):
+                result = assess(pyxcore_commit="", pyxcore_url=url)
+                self.assertEqual((result.failure, result.warning), ("", "source_differs"))
+
+    def test_old_warning_names_are_gone(self) -> None:
+        source = (PACKAGE_ROOT / "stdata360_handoff.py").read_text(encoding="utf-8")
+        command = COMMAND_FILE.read_text(encoding="utf-8")
+        for name in ("commit_unknown", "commit_differs"):
+            self.assertNotIn(name, source)
+            self.assertNotIn(name, command)
 
     def test_other_library_version_is_a_failure(self) -> None:
-        for version in ("0.5.0", "0.6.1", "0.6", "1.0.0", ""):
+        for version in ("0.6.0", "0.7.1", "0.7", "1.0.0", ""):
             with self.subTest(version=version):
                 result = assess(pyxcore_version=version)
                 self.assertEqual(result.failure, "pyxcore_untested")
@@ -110,11 +134,11 @@ class VersionReaderTests(unittest.TestCase):
     def distribution(version: str, direct_url: str | None) -> SimpleNamespace:
         return SimpleNamespace(version=version, read_text=lambda name: direct_url)
 
-    def read_with(self, direct_url: str | None) -> tuple[str, str]:
+    def read_with(self, direct_url: str | None) -> tuple[str, str, str]:
         with (
             patch.object(handoff, "import_module") as importer,
             patch.object(handoff, "distribution",
-                         return_value=self.distribution("0.6.0", direct_url)),
+                         return_value=self.distribution("0.7.0", direct_url)),
         ):
             result = handoff.read_pyxcore_install()
         importer.assert_called_once_with("py_xcore")
@@ -122,12 +146,23 @@ class VersionReaderTests(unittest.TestCase):
 
     def test_reads_version_and_recorded_commit(self) -> None:
         record = '{"url": "https://example.org/x", "vcs_info": {"vcs": "git", "commit_id": "abc123"}}'
-        self.assertEqual(self.read_with(record), ("0.6.0", "abc123"))
+        self.assertEqual(self.read_with(record), ("0.7.0", "abc123", ""))
 
-    def test_commit_is_empty_when_not_recorded(self) -> None:
-        for record in (None, "", "not json", "[]", '{"url": "x"}', '{"vcs_info": {"commit_id": 5}}'):
+    def test_reads_the_archive_address(self) -> None:
+        url = TESTED["tested_pyxcore_archive"]
+        record = '{"url": "%s", "archive_info": {}}' % url
+        self.assertEqual(self.read_with(record), ("0.7.0", "", url))
+
+    def test_address_without_archive_record_is_not_reported(self) -> None:
+        # A folder or editable install records a file address, not an archive.
+        record = '{"url": "file:///tmp/py-xcore", "dir_info": {"editable": true}}'
+        self.assertEqual(self.read_with(record), ("0.7.0", "", ""))
+
+    def test_commit_and_address_are_empty_when_not_recorded(self) -> None:
+        for record in (None, "", "not json", "[]", '{"url": "x"}', '{"vcs_info": {"commit_id": 5}}',
+                       '{"url": 5, "archive_info": {}}', '{"archive_info": {}}'):
             with self.subTest(record=record):
-                self.assertEqual(self.read_with(record), ("0.6.0", ""))
+                self.assertEqual(self.read_with(record), ("0.7.0", "", ""))
 
     def test_library_that_cannot_be_imported_raises_import_error(self) -> None:
         with (
@@ -143,45 +178,53 @@ class VersionReaderTests(unittest.TestCase):
             patch.object(handoff, "import_module"),
             patch.object(handoff, "distribution", side_effect=PackageNotFoundError("py-xcore")),
         ):
-            self.assertEqual(handoff.read_pyxcore_install(), ("", ""))
+            self.assertEqual(handoff.read_pyxcore_install(), ("", "", ""))
 
     @unittest.skipUnless(find_spec("py_xcore"), "py-xcore is not installed in this Python")
     def test_reads_the_installed_library(self) -> None:
-        version, commit = handoff.read_pyxcore_install()
+        version, commit, url = handoff.read_pyxcore_install()
         self.assertRegex(version, r"^[0-9]+\.[0-9]+")
         self.assertRegex(commit, r"^([0-9a-f]{40})?$")
+        self.assertRegex(url, r"^(https://\S+)?$")
 
 
 class ReportSetupTests(unittest.TestCase):
     def test_tested_library_is_reported_to_stata(self) -> None:
-        values = report_with(lambda: ("0.6.0", TESTED["tested_pyxcore_commit"]))
+        values = report_with(lambda: ("0.7.0", "", TESTED["tested_pyxcore_archive"]))
         self.assertEqual(values["handoff_failure"], "")
-        self.assertEqual(values["pyxcore_version"], "0.6.0")
-        self.assertEqual(values["pyxcore_commit"], TESTED["tested_pyxcore_commit"])
+        self.assertEqual(values["pyxcore_version"], "0.7.0")
+        self.assertEqual(values["pyxcore_commit"], "")
+        self.assertEqual(values["pyxcore_url"], TESTED["tested_pyxcore_archive"])
         self.assertEqual((values["handoff_warning"], values["handoff_note"]), ("", ""))
 
+    def test_tested_commit_is_reported_to_stata(self) -> None:
+        values = report_with(lambda: ("0.7.0", TESTED["tested_pyxcore_commit"], ""))
+        self.assertEqual(values["pyxcore_commit"], TESTED["tested_pyxcore_commit"])
+        self.assertEqual((values["handoff_failure"], values["handoff_warning"]), ("", ""))
+
     def test_missing_library_is_reported_with_the_python_error(self) -> None:
-        def reader() -> tuple[str, str]:
+        def reader() -> tuple[str, str, str]:
             raise ModuleNotFoundError("No module named 'py_xcore'")
 
         values = report_with(reader)
         self.assertEqual(values["handoff_failure"], "pyxcore_missing")
         self.assertEqual(values["handoff_detail"], "ModuleNotFoundError: No module named 'py_xcore'")
-        self.assertEqual((values["pyxcore_version"], values["pyxcore_commit"]), ("", ""))
+        self.assertEqual((values["pyxcore_version"], values["pyxcore_commit"],
+                          values["pyxcore_url"]), ("", "", ""))
 
     def test_other_version_is_reported_as_untested(self) -> None:
-        values = report_with(lambda: ("0.5.0", "abc"))
+        values = report_with(lambda: ("0.6.0", "abc", ""))
         self.assertEqual(values["handoff_failure"], "pyxcore_untested")
-        self.assertEqual(values["pyxcore_version"], "0.5.0")
+        self.assertEqual(values["pyxcore_version"], "0.6.0")
 
     def test_warning_and_note_reach_stata(self) -> None:
-        values = report_with(lambda: ("0.6.0", ""), python_version="3.12.4")
+        values = report_with(lambda: ("0.7.0", "", ""), python_version="3.12.4")
         self.assertEqual(values["handoff_failure"], "")
-        self.assertEqual(values["handoff_warning"], "commit_unknown")
+        self.assertEqual(values["handoff_warning"], "source_unknown")
         self.assertEqual(values["handoff_note"], "python_untested")
 
     def test_unexpected_error_is_not_reported_as_a_planned_failure(self) -> None:
-        def reader() -> tuple[str, str]:
+        def reader() -> tuple[str, str, str]:
             raise KeyError("defect")
 
         with self.assertRaises(KeyError):
@@ -223,6 +266,13 @@ class PackageFileTests(unittest.TestCase):
         manifest = (PACKAGE_ROOT / "stdata360.pkg").read_text(encoding="utf-8")
         installed = re.findall(r"^f (\S+)$", manifest, re.MULTILINE)
         self.assertEqual(installed, ["stdata360.ado", "stdata360.sthlp", "stdata360_handoff.py"])
+        # net install skips .sh files, so the setup script is never listed (plan F8).
+        self.assertNotIn("stdata360_setup.sh", manifest)
+
+    def test_version_is_0_2_0_in_all_four_places(self) -> None:
+        self.assertEqual(handoff.HANDOFF_VERSION, "0.2.0")
+        command = COMMAND_FILE.read_text(encoding="utf-8")
+        self.assertRegex(command, r"^\*! version 0\.2\.0 ")
 
     def test_own_return_codes_are_distinct_and_outside_stata_ranges(self) -> None:
         command = COMMAND_FILE.read_text(encoding="utf-8")
@@ -230,8 +280,16 @@ class PackageFileTests(unittest.TestCase):
         self.assertEqual(sorted(codes), sorted([
             "python_unavailable", "python_unsupported", "handoff_unavailable",
             "pyxcore_missing", "pyxcore_untested", "download_failed", "transfer_failed",
+            "setup_unavailable", "setup_failed", "python_other_started",
         ]))
         self.assertEqual(len(set(codes.values())), len(codes))
+        # Existing codes keep their meaning; the setup codes follow them.
+        self.assertEqual(codes, {
+            "python_unavailable": "8361", "python_unsupported": "8362",
+            "handoff_unavailable": "8363", "pyxcore_missing": "8364",
+            "pyxcore_untested": "8365", "download_failed": "8366", "transfer_failed": "8367",
+            "setup_unavailable": "8368", "setup_failed": "8369", "python_other_started": "8370",
+        })
 
     def test_command_installs_nothing_and_changes_no_setting(self) -> None:
         forbidden = re.compile(

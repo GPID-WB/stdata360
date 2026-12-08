@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 0.1.0  03dec2026}{...}
+{* *! version 0.2.0  08dec2026}{...}
 {vieweralsosee "[D] frames intro" "help frames intro"}{...}
 {vieweralsosee "[D] destring" "help destring"}{...}
 {vieweralsosee "[P] PyStata integration" "help python"}{...}

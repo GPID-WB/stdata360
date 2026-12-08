@@ -1,4 +1,4 @@
-*! version 0.1.0  03dec2026
+*! version 0.2.0  08dec2026
 // stdata360: download World Bank Data360 data into Stata (pilot).
 //
 // Only the Python library py-xcore contacts Data360. This file owns the
@@ -50,17 +50,31 @@ program define stdata360_settings, rclass
     // *! line of stdata360.sthlp and in the description in stdata360.pkg.
     // A unit test checks all four. Change it whenever either this file or
     // stdata360_handoff.py changes: the setup check compares only the number.
-    return local version "0.1.0"
-    // Placeholder: installable Python release. The tested py-xcore for now.
-    return local pyxcore_version "0.6.0"
-    return local pyxcore_commit "02d7589659aec550492b39661c94b267f1db6f85"
+    return local version "0.2.0"
+    // Placeholder: installable Python release. The tested py-xcore for now:
+    // release 0.7.0, installed from its release-tag zip. An install from the
+    // zip records the zip's address; an install from git records the commit.
+    // The check accepts either.
+    return local pyxcore_version "0.7.0"
+    return local pyxcore_commit "259d334fe409bf04cf3cab0674b1a3dd42be8ed4"
+    return local pyxcore_archive "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip"
     return local pyxcore_source "https://github.com/tonyfujs/py-xcore"
     // Placeholder: service settings. The Data360 test service only for now.
     return local endpoint "https://idpms-qa.worldbank.org/disseminate/sdmx"
-    // Python range that py-xcore 0.6.0 declares, and the one tested version.
+    // stdata360's own supported Python range, and the one tested version.
+    // py-xcore 0.7.0 also installs on Python 3.14; on 3.15 one of its
+    // libraries (pyarrow) does not install yet.
     return local python_min "3.11"
     return local python_max "3.14"
     return local python_tested "3.13"
+    // stdata360 setup (Mac): the Python version it installs, its folder
+    // (inside the user's home folder, unless STDATA360_HOME is set), the
+    // official uv installer, and the file that marks a complete private
+    // Python. The ready file is written last, so a half-built folder has none.
+    return local private_python "3.13"
+    return local home_default ".local/share/stdata360"
+    return local uv_installer "https://astral.sh/uv/install.sh"
+    return local ready_file "stdata360-ready"
 end
 
 * ---- 3. Return codes of planned failures -------------------------------------
@@ -78,6 +92,9 @@ program define stdata360_fail
     local pyxcore_untested    8365
     local download_failed     8366
     local transfer_failed     8367
+    local setup_unavailable   8368
+    local setup_failed        8369
+    local python_other_started 8370
     if "``failure''" == "" {
         display as error "stdata360: no return code is defined for `failure'."
         exit 197
@@ -97,8 +114,8 @@ program define stdata360_check, rclass
         exit 198
     }
     stdata360_settings
-    foreach name in version pyxcore_version pyxcore_commit endpoint ///
-        python_min python_max python_tested {
+    foreach name in version pyxcore_version pyxcore_commit pyxcore_archive ///
+        endpoint python_min python_max python_tested {
         local `name' `"`r(`name')'"'
     }
 
@@ -147,11 +164,12 @@ program define stdata360_check, rclass
         stdata360_fail handoff_unavailable
     }
 
-    // Ask the handoff which py-xcore is installed. It reads the three
+    // Ask the handoff which py-xcore is installed. It reads the four
     // tested_* locals and python_version, and writes the locals used below.
     local tested_python `python_tested'
     local tested_pyxcore_version `pyxcore_version'
     local tested_pyxcore_commit `pyxcore_commit'
+    local tested_pyxcore_archive `"`pyxcore_archive'"'
     python: import stdata360_handoff; stdata360_handoff.report_setup()
     if "`handoff_failure'" == "pyxcore_missing" {
         stdata360_guidance pyxcore_missing `"`python_version'"' ///
@@ -167,26 +185,31 @@ program define stdata360_check, rclass
         stdata360_fail `handoff_failure'
     }
 
-    // Report. From here on pyxcore_version and pyxcore_commit are the
-    // installed ones, written by the handoff.
+    // Report. From here on pyxcore_version, pyxcore_commit and pyxcore_url
+    // are the installed ones, written by the handoff.
     display as text "stdata360 check (pilot version `version')"
     display as text "  Stata `c(stata_version)'"
     display as text `"  Python `python_version' at `python_exec'"'
-    if "`pyxcore_commit'" == "" {
-        display as text "  py-xcore `pyxcore_version', commit not recorded"
+    if `"`pyxcore_url'"' != "" {
+        display as text `"  py-xcore `pyxcore_version' from `pyxcore_url'"'
+    }
+    else if "`pyxcore_commit'" != "" {
+        display as text "  py-xcore `pyxcore_version', commit `pyxcore_commit'"
     }
     else {
-        display as text "  py-xcore `pyxcore_version', commit `pyxcore_commit'"
+        display as text "  py-xcore `pyxcore_version', source not recorded"
     }
     display as text "  Service: `endpoint'"
     display as text "           (Data360 test service; this check does not contact it)"
-    if "`handoff_warning'" == "commit_unknown" {
-        display as text "  Warning: this py-xcore installation does not record which commit it comes from."
-        display as text "           The tested commit is `tested_pyxcore_commit'."
+    if "`handoff_warning'" == "source_unknown" {
+        display as text "  Warning: this py-xcore installation does not record where it comes from."
     }
-    if "`handoff_warning'" == "commit_differs" {
-        display as text "  Warning: this py-xcore comes from another commit than the tested one."
-        display as text "           The tested commit is `tested_pyxcore_commit'."
+    if "`handoff_warning'" == "source_differs" {
+        display as text "  Warning: this py-xcore comes from another source than the tested one."
+    }
+    if "`handoff_warning'" != "" {
+        display as text `"           The tested source is `tested_pyxcore_archive'"'
+        display as text "           (commit `tested_pyxcore_commit')."
     }
     if "`handoff_note'" == "python_untested" {
         display as text "  Note: Python `python_version' is in the supported range, but only Python `python_tested' has been tested."
@@ -196,6 +219,7 @@ program define stdata360_check, rclass
     return local note "`handoff_note'"
     return local warning "`handoff_warning'"
     return local endpoint "`endpoint'"
+    return local pyxcore_url `"`pyxcore_url'"'
     return local pyxcore_commit "`pyxcore_commit'"
     return local pyxcore_version "`pyxcore_version'"
     return local python_exec `"`python_exec'"'
