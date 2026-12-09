@@ -38,7 +38,7 @@
         {
           "id": "stdata360-setup-command",
           "title": "stdata360 setup: make a private Python with the tested py-xcore in a folder the package picks, and point Stata to it",
-          "status": "active",
+          "status": "done",
           "plan": ".cg-docs/plans/2026-12-08-stdata360-setup.md"
         },
         {

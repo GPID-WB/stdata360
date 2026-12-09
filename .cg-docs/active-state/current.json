@@ -1,9 +1,9 @@
 {
   "schemaVersion": "compound-gpid-active-state-v1",
-  "updatedAt": "2026-12-08T19:10:00Z",
+  "updatedAt": "2026-12-09T00:00:00Z",
   "workflow": "/cg-work",
-  "status": "active",
-  "branch": "feat/stdata360-setup",
+  "status": "completed",
+  "branch": "main (merged: PR #5, 3c54f73)",
   "plan": ".cg-docs/plans/2026-12-08-stdata360-setup.md",
   "executionReport": ".cg-docs/work-reports/2026-12-08-stdata360-setup.md",
   "currentPhase": null,
@@ -18,9 +18,9 @@
     {"id": "V8", "status": "passed", "ref": "~/temp/stdata360-setup/run-11 final/get-live"},
     {"id": "V9", "status": "passed", "ref": "owner 2026-12-09: Dock Stata, setup, restart, check, Kenya get 36x12"},
     {"id": "V10", "status": "passed", "ref": "grep 'installs nothing' empty; documentation review"},
-    {"id": "V11", "status": "running", "ref": "PR #5; result in commit status local/pilot-checks on the head"}
+    {"id": "V11", "status": "passed", "ref": "PR #5: 59 of 59 on b2f9f86, commit status local/pilot-checks"}
   ],
-  "unresolvedDecisions": ["owner approval: push, pull request, commit status, ClickUp 1gar0bkpcvz"],
+  "unresolvedDecisions": [],
   "artifactRefs": [".cg-docs/reviews/2026-12-08-stdata360-setup-review.md"],
-  "nextCommand": "Owner: answer the approval question (push, PR, commit status, ClickUp); then run V11 on the PR head"
+  "nextCommand": "/cg-compound (recommended: learnings from the stdata360 setup work)"
 }
