@@ -12,8 +12,8 @@ assert inlist("`pilot_scenario'", "main", "errors", "compare")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
-local expected_command "0.1.0"
-local expected_pyxcore "0.6.0"
+local expected_command "0.2.0"
+local expected_pyxcore "0.7.0"
 local expected_endpoint "https://idpms-qa.worldbank.org/disseminate/sdmx"
 local code_syntax 198
 local code_frame_exists 110
@@ -348,8 +348,25 @@ if "`pilot_scenario'" == "main" {
     assert _rc == `code_syntax'
     pilot_capture `"`message'"' stdata360
     assert r(rc) == `code_syntax'
-    pilot_assert_message `"`message'"' "stdata360: type stdata360 check or stdata360 get."
+    pilot_assert_message `"`message'"' "stdata360: type stdata360 setup, stdata360 check or stdata360 get."
     python: _pilot_stub.assert_calls(clients=0, requests=0, closed=0)
+    pilot_assert_state before
+
+    // In Stata's own markup (SMCL), the commands to type are marked, and the
+    // ones that work right away are links the user can click.
+    tempfile smcl_log
+    quietly log using `"`smcl_log'"', smcl name(pilot_smcl) replace
+    capture noisily stdata360
+    python: _pilot_stub.reset("text")
+    capture noisily stdata360 get, `kenya' frame(smcl_link)
+    local smcl_rc = _rc
+    quietly log close pilot_smcl
+    assert `smcl_rc' == 0
+    frame drop smcl_link
+    tempname smcl_text
+    scalar `smcl_text' = fileread(`"`smcl_log'"')
+    assert strpos(`smcl_text', "{stata stdata360 setup}, {stata stdata360 check} or {cmd:stdata360 get}") > 0
+    assert strpos(`smcl_text', `"Look at it with: {stata "frame smcl_link: list in 1/"') > 0
     pilot_assert_state before
 
     // An existing frame is refused with 110 before any client exists.
@@ -367,7 +384,7 @@ if "`pilot_scenario'" == "main" {
     // with the check's own code and message. No other release exists, so the
     // test replaces the handoff's version reader for these two calls.
     python: _pilot_reader = stdata360_handoff.read_pyxcore_install
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.5.0", "abc")
+    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.5.0", "abc", "")
     pilot_get text `"`message'"' , `kenya' frame(pilot_other)
     assert r(rc) == `code_frame_exists'
     pilot_get text `"`message'"' , `kenya' frame(untested)

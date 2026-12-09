@@ -30,6 +30,52 @@
       ]
     },
     {
+      "id": "one-command-setup-tested-by-owner",
+      "title": "One-command setup, tested by the owner",
+      "objective": "The owner can install, set up with one command and download on a Mac, and common mistakes give clear messages.",
+      "status": "in-progress",
+      "features": [
+        {
+          "id": "stdata360-setup-command",
+          "title": "stdata360 setup: make a private Python with the tested py-xcore in a folder the package picks, and point Stata to it",
+          "status": "active",
+          "plan": ".cg-docs/plans/2026-12-08-stdata360-setup.md"
+        },
+        {
+          "id": "default-frame-names",
+          "title": "Default frame names in a simple sequence such as data360_1 (ClickUp 1gar0bkpax5)",
+          "status": "idea",
+          "plan": null
+        },
+        {
+          "id": "clear-message-when-a-series-has-no-data",
+          "title": "A series with no data stops with a clear message and its own failure code, and creates no frame",
+          "status": "idea",
+          "plan": null
+        }
+      ]
+    },
+    {
+      "id": "internal-test-round-on-windows-and-mac",
+      "title": "Internal test round on Windows and Mac",
+      "objective": "Bank colleagues, on varied computers, can set up and download without help.",
+      "status": "planned",
+      "features": [
+        {
+          "id": "setup-works-on-bank-windows-laptops-and-leaves-existing-python-untouched",
+          "title": "stdata360 setup works on World Bank Windows laptops and leaves an existing Python (such as Anaconda) untouched",
+          "status": "idea",
+          "plan": null
+        },
+        {
+          "id": "one-page-tester-guide-for-mac-and-windows",
+          "title": "One-page tester guide with exact commands for Mac and Windows",
+          "status": "idea",
+          "plan": null
+        }
+      ]
+    },
+    {
       "id": "later-improvements",
       "title": "Later improvements",
       "objective": "Hold work deferred until the Python library is more stable, so it is not lost.",
@@ -44,6 +90,12 @@
         {
           "id": "rewrite-help-once-the-python-library-is-stable",
           "title": "Rewrite the help file once the Python library interface is stable",
+          "status": "idea",
+          "plan": null
+        },
+        {
+          "id": "run-py-xcore-as-a-separate-program",
+          "title": "Run py-xcore as a separate program instead of inside Stata, only if stdata360 setup runs into trouble",
           "status": "idea",
           "plan": null
         }

@@ -2,7 +2,8 @@
 
 The Stata command calls the functions in this file. The file only asks the
 installed py-xcore library and passes results to Stata. It contacts no service
-itself and holds no Data360 rule.
+itself, installs no software and holds no Data360 rule (``stdata360 setup``, in
+the ado-file, is the part that installs).
 
 Stata and this file talk through Stata locals, read and written with Stata's
 Python tools (``sfi``). ``sfi`` exists only inside Stata, so it is imported
@@ -20,7 +21,7 @@ from importlib.metadata import PackageNotFoundError, distribution
 from typing import Any
 
 # Must equal the version of stdata360.ado. The command compares the two.
-HANDOFF_VERSION = "0.1.0"
+HANDOFF_VERSION = "0.2.0"
 
 PYXCORE_MODULE = "py_xcore"
 PYXCORE_DISTRIBUTION = "py-xcore"
@@ -44,7 +45,7 @@ class SetupAssessment:
 
     Attributes:
         failure: ``"pyxcore_untested"`` or empty.
-        warning: ``"commit_unknown"``, ``"commit_differs"`` or empty.
+        warning: ``"source_unknown"``, ``"source_differs"`` or empty.
         note: ``"python_untested"`` or empty.
     """
 
@@ -53,14 +54,18 @@ class SetupAssessment:
     note: str
 
 
-def read_pyxcore_install() -> tuple[str, str]:
-    """Return the version and the recorded commit of the installed py-xcore.
+def read_pyxcore_install() -> tuple[str, str, str]:
+    """Return the version, the recorded commit and the archive address of py-xcore.
 
-    Either value is an empty text when the installation does not record it.
-    Tests replace this function to stand in for other installations.
+    An installation from git records a commit; an installation from a zip
+    archive records the archive's address instead (``direct_url.json`` holds
+    ``url`` and ``archive_info``). Any value is an empty text when the
+    installation does not record it. Tests replace this function to stand in
+    for other installations.
 
     Returns:
-        The version and the commit, for example ``("0.6.0", "02d7...")``.
+        The version, the commit and the archive address, for example
+        ``("0.7.0", "", "https://github.com/.../v0.7.0.zip")``.
 
     Raises:
         ImportError: py-xcore cannot be imported in this Python.
@@ -69,14 +74,19 @@ def read_pyxcore_install() -> tuple[str, str]:
     try:
         installed = distribution(PYXCORE_DISTRIBUTION)
     except PackageNotFoundError:
-        return "", ""
-    commit = ""
+        return "", "", ""
+    commit = url = ""
     try:
         record = json.loads(installed.read_text("direct_url.json") or "")
-        commit = record["vcs_info"]["commit_id"]
-    except (ValueError, KeyError, TypeError):
-        pass
-    return installed.version, commit if isinstance(commit, str) else ""
+    except ValueError:
+        record = None
+    if isinstance(record, dict):
+        vcs_info = record.get("vcs_info")
+        if isinstance(vcs_info, dict) and isinstance(vcs_info.get("commit_id"), str):
+            commit = vcs_info["commit_id"]
+        if "archive_info" in record and isinstance(record.get("url"), str):
+            url = record["url"]
+    return installed.version, commit, url
 
 
 def assess_setup(
@@ -84,9 +94,11 @@ def assess_setup(
     python_version: str,
     pyxcore_version: str,
     pyxcore_commit: str,
+    pyxcore_url: str,
     tested_python: str,
     tested_pyxcore_version: str,
     tested_pyxcore_commit: str,
+    tested_pyxcore_archive: str,
 ) -> SetupAssessment:
     """Decide whether the found versions are the tested ones.
 
@@ -94,29 +106,37 @@ def assess_setup(
         python_version: Version of the running Python, such as ``"3.13.13"``.
         pyxcore_version: Installed py-xcore version, empty when not recorded.
         pyxcore_commit: Commit the installation records, empty when unknown.
+        pyxcore_url: Archive address the installation records, empty when unknown.
         tested_python: Tested Python as major and minor, such as ``"3.13"``.
         tested_pyxcore_version: The only py-xcore version the pilot runs with.
         tested_pyxcore_commit: The commit the pilot was tested with.
+        tested_pyxcore_archive: The release archive the pilot was tested with.
 
     Returns:
         A failure when the library version is not the tested one. Otherwise a
-        warning when the commit is unknown or different, and a note when the
-        Python version is not the tested one.
+        warning when the source is unknown or is neither the tested commit nor
+        the tested archive, and a note when the Python version is not the
+        tested one.
 
     Example:
-        >>> assess_setup(python_version="3.12.4", pyxcore_version="0.6.0",
-        ...              pyxcore_commit="", tested_python="3.13",
-        ...              tested_pyxcore_version="0.6.0", tested_pyxcore_commit="02d7")
-        SetupAssessment(failure='', warning='commit_unknown', note='python_untested')
+        >>> assess_setup(python_version="3.12.4", pyxcore_version="0.7.0",
+        ...              pyxcore_commit="", pyxcore_url="", tested_python="3.13",
+        ...              tested_pyxcore_version="0.7.0", tested_pyxcore_commit="259d",
+        ...              tested_pyxcore_archive="https://example.org/v0.7.0.zip")
+        SetupAssessment(failure='', warning='source_unknown', note='python_untested')
     """
     if pyxcore_version != tested_pyxcore_version:
         return SetupAssessment(failure="pyxcore_untested", warning="", note="")
-    if not pyxcore_commit:
-        warning = "commit_unknown"
-    elif pyxcore_commit != tested_pyxcore_commit:
-        warning = "commit_differs"
-    else:
+    # An empty tested value matches nothing: without it, an install that
+    # records no source would pass with no warning.
+    same_commit = bool(tested_pyxcore_commit) and pyxcore_commit == tested_pyxcore_commit
+    same_archive = bool(tested_pyxcore_archive) and pyxcore_url == tested_pyxcore_archive
+    if same_commit or same_archive:
         warning = ""
+    elif not pyxcore_commit and not pyxcore_url:
+        warning = "source_unknown"
+    else:
+        warning = "source_differs"
     major_minor = ".".join(python_version.split(".")[:2])
     note = "" if major_minor == tested_python else "python_untested"
     return SetupAssessment(failure="", warning=warning, note=note)
@@ -126,10 +146,11 @@ def report_setup() -> None:
     """Tell Stata which py-xcore is installed and whether it is the tested one.
 
     Called by ``stdata360 check``. Reads the Stata locals ``python_version``,
-    ``tested_python``, ``tested_pyxcore_version`` and ``tested_pyxcore_commit``.
-    Writes the locals ``handoff_failure`` (``pyxcore_missing``,
-    ``pyxcore_untested`` or empty), ``handoff_detail``, ``pyxcore_version``,
-    ``pyxcore_commit``, ``handoff_warning`` and ``handoff_note``.
+    ``tested_python``, ``tested_pyxcore_version``, ``tested_pyxcore_commit``
+    and ``tested_pyxcore_archive``. Writes the locals ``handoff_failure``
+    (``pyxcore_missing``, ``pyxcore_untested`` or empty), ``handoff_detail``,
+    ``pyxcore_version``, ``pyxcore_commit``, ``pyxcore_url``,
+    ``handoff_warning`` and ``handoff_note``.
 
     Only a library that cannot be imported is caught here. Any other error is
     a defect and reaches Stata as its own Python error.
@@ -137,7 +158,7 @@ def report_setup() -> None:
     from sfi import Macro
 
     try:
-        version, commit = read_pyxcore_install()
+        version, commit, url = read_pyxcore_install()
     except ImportError as error:
         results = {"handoff_failure": "pyxcore_missing",
                    "handoff_detail": f"{type(error).__name__}: {error}"}
@@ -146,15 +167,17 @@ def report_setup() -> None:
             python_version=Macro.getLocal("python_version"),
             pyxcore_version=version,
             pyxcore_commit=commit,
+            pyxcore_url=url,
             tested_python=Macro.getLocal("tested_python"),
             tested_pyxcore_version=Macro.getLocal("tested_pyxcore_version"),
             tested_pyxcore_commit=Macro.getLocal("tested_pyxcore_commit"),
+            tested_pyxcore_archive=Macro.getLocal("tested_pyxcore_archive"),
         )
         results = {"handoff_failure": assessment.failure, "pyxcore_version": version,
-                   "pyxcore_commit": commit, "handoff_warning": assessment.warning,
-                   "handoff_note": assessment.note}
+                   "pyxcore_commit": commit, "pyxcore_url": url,
+                   "handoff_warning": assessment.warning, "handoff_note": assessment.note}
     for name in ("handoff_failure", "handoff_detail", "pyxcore_version", "pyxcore_commit",
-                 "handoff_warning", "handoff_note"):
+                 "pyxcore_url", "handoff_warning", "handoff_note"):
         Macro.setLocal(name, results.get(name, ""))
 
 
@@ -206,7 +229,7 @@ def library_errors() -> tuple[type[Exception], ...]:
     Pilot placeholder for the open decision on library error behavior: only
     these kinds, and only when raised while the client is created or while
     ``get_data`` runs. ``PysdmxError`` covers every service error that
-    py-xcore 0.6.0 defines; the library raises ``ValueError`` for an invalid
+    py-xcore 0.7.0 defines; the library raises ``ValueError`` for an invalid
     key or argument. Every other error is a defect and reaches Stata as its
     own Python error.
     """
