@@ -506,6 +506,19 @@ def copy_source(ctx: Context, target: Path) -> Path:
     return target
 
 
+def offline_source(ctx: Context, folder: Path) -> str | None:
+    """Install source for a session that blocks the network (``NO_NETWORK``).
+
+    Stata's ``net install`` obeys the same proxy setting, so it cannot read a
+    web address in such a session. When the source is a web address, the runner
+    copies the same files from it into ``folder`` first, and the session
+    installs from that copy. With a folder source, nothing changes (``None``).
+    """
+    if not ctx.source_is_web:
+        return None
+    return str(copy_source(ctx, folder / "source-offline"))
+
+
 # ---- Cases ------------------------------------------------------------------
 
 @case("install")
@@ -589,6 +602,7 @@ def setup_offline_case(ctx: Context) -> list[Outcome]:
         # A second stand-in, in a folder whose name has spaces, for the run
         # with spaces in every path (its uv calls are counted on their own).
         standin_spaces = write_standin_uv(ctx, folder / "stand-in with spaces")
+        source_no_network = offline_source(ctx, folder)
     except (OSError, ValueError) as error:
         say(f"[setup-offline] FAILURE: {error}")
         return [Outcome("setup-offline/stand-in", False, str(error))]
@@ -606,6 +620,7 @@ def setup_offline_case(ctx: Context) -> list[Outcome]:
         Session("guards", "pilot_setup.do", "guards", environment=with_uv, values=guards),
         Session("python-started", "pilot_setup.do", "python_started", environment=with_uv),
         Session("uv-unavailable", "pilot_setup.do", "uv_unavailable",
+                source=source_no_network,
                 environment={"STDATA360_SETUP_PATH": SYSTEM_PATH, **NO_NETWORK}),
         Session("verify-fails", "pilot_setup.do", "verify_fails",
                 environment={**with_uv, "STANDIN_MODE": "verify_fail"}),
@@ -619,6 +634,11 @@ def setup_offline_case(ctx: Context) -> list[Outcome]:
 def switch_case(ctx: Context) -> list[Outcome]:
     """The automatic switch to a complete private Python, and when it must not happen."""
     fake_home = ctx.run_dir / "switch" / "default-home" / "fake home"
+    try:
+        source_no_network = offline_source(ctx, ctx.run_dir / "switch")
+    except (OSError, ValueError) as error:
+        say(f"[switch] FAILURE: the install source cannot be read: {error}")
+        return [Outcome("switch/source", False, f"install source cannot be read: {error}")]
     return run_sessions(ctx, "switch", [
         Session("private-used", "pilot_switch.do", "private_used", python="unsupported",
                 private="ready"),
@@ -642,7 +662,7 @@ def switch_case(ctx: Context) -> list[Outcome]:
         # get switches through its quiet check and must still say so. A proxy
         # that refuses connections makes the download fail without the network.
         Session("get-switch", "pilot_switch.do", "get_switch", python="unsupported",
-                private="ready", environment=NO_NETWORK),
+                private="ready", source=source_no_network, environment=NO_NETWORK),
     ])
 
 

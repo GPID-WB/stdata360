@@ -18,7 +18,7 @@
     {"id": "V8", "status": "passed", "ref": "~/temp/stdata360-setup/run-11 final/get-live"},
     {"id": "V9", "status": "passed", "ref": "owner 2026-12-09: Dock Stata, setup, restart, check, Kenya get 36x12"},
     {"id": "V10", "status": "passed", "ref": "grep 'installs nothing' empty; documentation review"},
-    {"id": "V11", "status": "open", "ref": "needs push and pull request (owner approval)"}
+    {"id": "V11", "status": "running", "ref": "PR #5; result in commit status local/pilot-checks on the head"}
   ],
   "unresolvedDecisions": ["owner approval: push, pull request, commit status, ClickUp 1gar0bkpcvz"],
   "artifactRefs": [".cg-docs/reviews/2026-12-08-stdata360-setup-review.md"],
