@@ -63,7 +63,7 @@ if "`pilot_scenario'" == "no_python" {
     pilot_assert_message `"`message'"' `"python set exec "<full path to python>""'
     pilot_assert_message `"`message'"' "stdata360 check"
     pilot_assert_message `"`message'"' "`unchanged'"
-    pilot_assert_message `"`message'"' "`easiest' Then type stdata360 check. `by_hand'"
+    pilot_assert_message `"`message'"' "`easiest' Then restart Stata and type stdata360 check. `by_hand'"
     pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
     exit
 }
@@ -103,7 +103,7 @@ if inlist("`pilot_scenario'", "unsupported_python", "unsupported_python_started"
         assert _rc == 7101
     }
     else {
-        pilot_assert_message `"`message'"' "`easiest' Then type stdata360 check. `by_hand'"
+        pilot_assert_message `"`message'"' "`easiest' Then restart Stata and type stdata360 check. `by_hand'"
         pilot_assert_message `"`message'"' "Python has not started in this Stata session, so you can type now"
         // Follow the message in this same session: switch, then check again.
         python set exec `"`pilot_tested_python'"'

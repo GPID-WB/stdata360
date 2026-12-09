@@ -145,7 +145,7 @@ if inlist("`pilot_scenario'", "no_private", "half_built", "no_exec") {
     assert r(initialized) == 0
     pilot_assert_message `"`message'"' "the Python that Stata uses is outside the supported range"
     pilot_assert_message `"`message'"' "Easiest: type stdata360 setup"
-    pilot_assert_message `"`message'"' "Then type stdata360 check."
+    pilot_assert_message `"`message'"' "Then restart Stata and type stdata360 check."
     pilot_assert_message `"`message'"' "Or set up Python by hand:"
     // The switch line must not appear (C9 for half_built).
     tempname text

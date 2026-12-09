@@ -303,7 +303,7 @@ if "`pilot_scenario'" == "python_started" {
     assert "`r(status)'" == "ready"
     assert r(restart_needed) == 1
     pilot_assert_state before
-    pilot_assert_message `"`message'"' "Python has already started in this Stata session. Restart Stata before stdata360 check or stdata360 get."
+    pilot_assert_message `"`message'"' "Next: restart Stata, then type stdata360 check The restart is required: Python has already started in this Stata session."
     confirm file `"`ready'"'
     // The Python in use is still the tested one: setup never switches.
     quietly python query
@@ -352,7 +352,11 @@ pilot_assert_message `"`message'"' "Stata waits until it is done."
 pilot_assert_message `"`message'"' "the private Python is ready"
 pilot_assert_message `"`message'"' `"at `private'"'
 pilot_assert_message `"`message'"' "py-xcore `expected_pyxcore'"
-pilot_assert_message `"`message'"' "Next: type stdata360 check"
+pilot_assert_message `"`message'"' "Next: restart Stata, then type stdata360 check"
+// The restart is advised, not required, when Python had not started.
+tempname text
+scalar `text' = fileread(`"`message'"')
+assert strpos(`text', "The restart is required") == 0
 // The stand-in uv received the planned calls (the script ran from the
 // installed copy, with every argument intact).
 pilot_assert_message `"`pilot_uv_calls'"' `"uv venv --no-config --managed-python --python `uv_request' `pilot_home'/python"'

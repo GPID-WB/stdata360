@@ -35,11 +35,11 @@ program define stdata360, rclass
         stdata360_setup `macval(rest)'
     }
     else if `"`macval(subcommand)'"' == "" {
-        display as error "stdata360: type stdata360 setup, stdata360 check or stdata360 get."
+        display as error "stdata360: type {stata stdata360 setup}, {stata stdata360 check} or {cmd:stdata360 get}."
         exit 198
     }
     else {
-        display as error `"stdata360: "`macval(subcommand)'" is not a subcommand. Type stdata360 setup, stdata360 check or stdata360 get."'
+        display as error `"stdata360: "`macval(subcommand)'" is not a subcommand. Type {stata stdata360 setup}, {stata stdata360 check} or {cmd:stdata360 get}."'
         exit 198
     }
     return add
@@ -126,7 +126,7 @@ end
 program define stdata360_check, rclass
     version 16
     if `"`macval(0)'"' != "" {
-        display as error "stdata360 check takes no arguments and no options."
+        display as error "{cmd:stdata360 check} takes no arguments and no options."
         exit 198
     }
     stdata360_settings
@@ -288,7 +288,7 @@ end
 program define stdata360_setup, rclass
     version 16
     if `"`macval(0)'"' != "" {
-        display as error "stdata360 setup takes no arguments and no options."
+        display as error "{cmd:stdata360 setup} takes no arguments and no options."
         exit 198
     }
     stdata360_settings
@@ -386,12 +386,11 @@ program define stdata360_setup, rclass
         display as text `"  Python `s_python_version' at `s_python_exec'"'
         display as text "  py-xcore `s_pyxcore_version'"
         display as text `"  Log: `log'"'
+        // Always a restart before the check: the same steps every time. It is
+        // required only when Python had already started (r(restart_needed)).
+        display as text "  Next: restart Stata, then type {cmd:stdata360 check}"
         if `started' {
-            display as text "  Python has already started in this Stata session. Restart Stata"
-            display as text "  before stdata360 check or stdata360 get."
-        }
-        else {
-            display as text "  Next: type stdata360 check"
+            display as text "  The restart is required: Python has already started in this Stata session."
         }
         return scalar restart_needed = `started'
         return local uv `"`s_uv'"'
@@ -411,11 +410,11 @@ program define stdata360_setup, rclass
         display as error "stdata360: setup could not install uv, the tool that installs Python."
         display as error "  What to do:"
         display as error "    1. In Terminal, not in Stata, type this one line:"
-        display as error `"           curl -LsSf `uv_installer' | sh"'
+        display as error `"           {cmd:curl -LsSf `uv_installer' | sh}"'
         display as error "       This is uv's standard installer. It puts uv in its usual place and"
         display as error "       may add a line to your Terminal startup file; setup itself does not."
         display as error "    2. Then type in Stata:"
-        display as error "           stdata360 setup"
+        display as error "           {stata stdata360 setup}"
         display as error `"  Details are in the log: `log'"'
     }
     else if "`s_status'" == "failed" {
@@ -434,7 +433,7 @@ program define stdata360_setup, rclass
         display as error "stdata360: setup failed while `what'."
         if "`s_step'" == "busy" {
             display as error `"  If no other setup is running, delete the folder `home'/setup.lock,"'
-            display as error "  then type stdata360 setup again."
+            display as error "  then type {stata stdata360 setup} again."
         }
         if "`s_step'" == "not_ours" {
             display as error `"  `home'/python or `home'/cache is not setup's own. Setup deleted nothing."'
@@ -447,7 +446,7 @@ program define stdata360_setup, rclass
             display as error `"  Details are in the log: `log'"'
         }
         if !inlist("`s_step'", "busy", "not_ours") {
-            display as error "  Type stdata360 setup again to retry. It starts over and builds the"
+            display as error "  Type {stata stdata360 setup} again to retry. It starts over and builds the"
             display as error "  private Python again."
         }
     }
@@ -488,10 +487,8 @@ program define stdata360_guidance
     // started? Then setup must rebuild it, and only after a restart: setup
     // never rebuilds a Python that Stata is using.
     local private_running = "`started'" == "1" & `"`r(exec)'"' != "" & `"`pyexec'"' == `"`r(exec)'"'
-    if `easiest' {
-        if "`started'" == "1" local after "Then restart Stata and type stdata360 check."
-        else local after "Then type stdata360 check."
-    }
+    // After setup, always a restart before the check, as setup itself says.
+    local after "Then restart Stata and type {cmd:stdata360 check}."
 
     if "`failure'" == "python_unavailable" {
         display as error "stdata360: Stata finds no Python on this computer."
@@ -501,10 +498,10 @@ program define stdata360_guidance
         stdata360_guidance_easiest `easiest' `"`after'"' `pyxcore_version'
         display as error "    1. Install `range' yourself. `tested'."
         display as error "    2. Start a new Stata session and type:"
-        display as error `"           python set exec "<full path to python>""'
-        display as error `"       Add ", permanently" if Stata should remember it."'
+        display as error `"           {cmd:python set exec "<full path to python>"}"'
+        display as error `"       Add {cmd:, permanently} if Stata should remember it."'
         display as error "    3. Type:"
-        display as error "           stdata360 check"
+        display as error "           {cmd:stdata360 check}"
         display as error "  A new session is needed because Stata cannot switch Python once Python"
         display as error "  has started in a session."
     }
@@ -521,10 +518,10 @@ program define stdata360_guidance
         else {
             display as error "    1. Python has not started in this Stata session, so you can type now:"
         }
-        display as error `"           python set exec "<full path to a `range'>""'
-        display as error `"       Add ", permanently" if Stata should remember it."'
+        display as error `"           {cmd:python set exec "<full path to a `range'>"}"'
+        display as error `"       Add {cmd:, permanently} if Stata should remember it."'
         display as error "    2. Type:"
-        display as error "           stdata360 check"
+        display as error "           {cmd:stdata360 check}"
         display as error "  Stata cannot switch Python once Python has started in a session. If Stata"
         display as error "  answers that Python has been initialized, restart Stata and repeat step 1."
     }
@@ -543,9 +540,9 @@ program define stdata360_guidance
         display as error "           command (version `version')."
         display as error "  What to do:"
         display as error "    1. Install the package again, from the place you installed it from:"
-        display as error `"           net install stdata360, replace from("<folder or web address>")"'
+        display as error `"           {cmd:net install stdata360, replace from("<folder or web address>")}"'
         display as error "    2. Restart Stata, then type:"
-        display as error "           stdata360 check"
+        display as error "           {cmd:stdata360 check}"
         display as error "  Stata must be restarted because Python keeps the file it loaded until"
         display as error "  Stata closes."
     }
@@ -569,28 +566,28 @@ program define stdata360_guidance
         display as error "  What to do:"
         if `private_running' {
             display as error "    1. Restart Stata, then type:"
-            display as error "           stdata360 setup"
+            display as error "           {cmd:stdata360 setup}"
             display as error "       It builds stdata360's private Python again, with py-xcore `pyxcore_version'."
             display as error "       Setup cannot do this while Stata uses that Python, so restart first."
             display as error "    2. Then type:"
-            display as error "           stdata360 check"
+            display as error "           {cmd:stdata360 check}"
         }
         else {
             stdata360_guidance_easiest `easiest' `"`after'"' `pyxcore_version'
             display as error "    1. In a terminal, not in Stata (on Windows, in PowerShell), install the"
             display as error "       tested version into that Python:"
-            display as error `"           `manual_install'"'
+            display as error `"           {cmd:`manual_install'}"'
             display as error "    2. Restart Stata, then type:"
-            display as error "           stdata360 check"
+            display as error "           {cmd:stdata360 check}"
             display as error "  If py-xcore `pyxcore_version' is in another Python, restart Stata and point Stata to it:"
-            display as error `"           python set exec "<full path to that python>""'
+            display as error `"           {cmd:python set exec "<full path to that python>"}"'
             display as error "  Stata must be restarted for that, because Python has already started in"
             display as error "  this session."
         }
     }
     else if "`failure'" == "python_other_started" & "`form'" == "setup" {
         display as error "stdata360: Stata is using stdata360's private Python. Restart Stata, then"
-        display as error "  type stdata360 setup. Nothing was changed."
+        display as error "  type {cmd:stdata360 setup}. Nothing was changed."
         display as error `"  Found:   Python `pyversion' at `pyexec', already started in this session."'
         display as error "  Setup never rebuilds a Python that Stata is using, and Stata cannot stop"
         display as error "  Python once it has started in a session."
@@ -602,31 +599,31 @@ program define stdata360_guidance
         display as error `"  Needed:  stdata360's private Python at `found'"'
         display as error "  What to do:"
         display as error "    1. Restart Stata, then type:"
-        display as error "           stdata360 check"
+        display as error "           {cmd:stdata360 check}"
         display as error "  Stata cannot switch Python once Python has started in a session. In a"
         display as error "  new session, stdata360 switches to its private Python by itself."
         display as error "  Nothing was changed."
     }
     else if "`failure'" == "setup_unavailable" {
-        display as error "stdata360: stdata360 setup works on a Mac only, for now."
+        display as error "stdata360: {cmd:stdata360 setup} works on a Mac only, for now."
         display as error "  Found:   `c(os)', `c(machine_type)'"
-        display as error "  What to do: set up Python by hand, as the help file (help stdata360,"
+        display as error "  What to do: set up Python by hand, as the help file ({help stdata360##manual:help stdata360},"
         display as error `"  "If setup is not available or fails") and the README describe:"'
         display as error "    1. Install `range'. `tested'."
         display as error "    2. In a terminal, not in Stata (on Windows, in PowerShell), install"
         display as error "       py-xcore `pyxcore_version' into that Python:"
-        display as error `"           uv pip install --python "<full path to python>" 'py-xcore @ `pyxcore_archive''"'
+        display as error `"           {cmd:uv pip install --python "<full path to python>" 'py-xcore @ `pyxcore_archive''}"'
         display as error "    3. Start a new Stata session and type:"
-        display as error `"           python set exec "<full path to python>""'
-        display as error `"       Add ", permanently" if Stata should remember it."'
+        display as error `"           {cmd:python set exec "<full path to python>"}"'
+        display as error `"       Add {cmd:, permanently} if Stata should remember it."'
         display as error "    4. Type:"
-        display as error "           stdata360 check"
+        display as error "           {cmd:stdata360 check}"
     }
     else {
         display as error "stdata360: no message is defined for `failure'."
         exit 197
     }
-    display as error "  stdata360 never changes your permanent Python setting. stdata360 setup"
+    display as error "  {cmd:stdata360} never changes your permanent Python setting. {cmd:stdata360 setup}"
     display as error `"  installs only into `home'."'
 end
 
@@ -637,7 +634,7 @@ program define stdata360_guidance_easiest
     version 16
     args show after pyxcore_version
     if `show' {
-        display as error "    Easiest: type stdata360 setup"
+        display as error "    Easiest: type {stata stdata360 setup}"
         display as error "       It makes a private Python with py-xcore `pyxcore_version' for stdata360."
         display as error "       `after'"
         display as error "    Or set up Python by hand:"
@@ -682,7 +679,7 @@ program define stdata360_get, rclass
     if _rc == 110 {
         display as error "stdata360: frame `frame' already exists. Nothing was downloaded."
         display as error "  Choose another name in frame(). If you no longer need that frame and its"
-        display as error "  data, you can drop it first, from another frame: frame drop `frame'"
+        display as error "  data, you can drop it first, from another frame: {cmd:frame drop `frame'}"
         exit 110
     }
     if _rc {
@@ -736,7 +733,8 @@ program define stdata360_get, rclass
     local rows_word = cond(`rows' == 1, "row", "rows")
     local columns_word = cond(`columns' == 1, "column", "columns")
     display as text "stdata360: frame `frame' created, `rows' `rows_word' and" ///
-        " `columns' `columns_word'. Look at it with: frame `frame': `look'"
+        " `columns' `columns_word'. Look at it with: " ///
+        `"{stata "frame `frame': `look'":frame `frame': `look'}"'
 
     return local version "`version'"
     return local python_version "`python_version'"

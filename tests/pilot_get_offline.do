@@ -352,6 +352,23 @@ if "`pilot_scenario'" == "main" {
     python: _pilot_stub.assert_calls(clients=0, requests=0, closed=0)
     pilot_assert_state before
 
+    // In Stata's own markup (SMCL), the commands to type are marked, and the
+    // ones that work right away are links the user can click.
+    tempfile smcl_log
+    quietly log using `"`smcl_log'"', smcl name(pilot_smcl) replace
+    capture noisily stdata360
+    python: _pilot_stub.reset("text")
+    capture noisily stdata360 get, `kenya' frame(smcl_link)
+    local smcl_rc = _rc
+    quietly log close pilot_smcl
+    assert `smcl_rc' == 0
+    frame drop smcl_link
+    tempname smcl_text
+    scalar `smcl_text' = fileread(`"`smcl_log'"')
+    assert strpos(`smcl_text', "{stata stdata360 setup}, {stata stdata360 check} or {cmd:stdata360 get}") > 0
+    assert strpos(`smcl_text', `"Look at it with: {stata "frame smcl_link: list in 1/"') > 0
+    pilot_assert_state before
+
     // An existing frame is refused with 110 before any client exists.
     foreach existing in pilot_other default {
         pilot_get text `"`message'"' , `kenya' frame(`existing')

@@ -217,7 +217,7 @@ On a Mac, type
 {stata "stdata360 setup":stdata360 setup}
 
 {pstd}
-and then {stata "stdata360 check":stdata360 check}. When the report ends with
+Then restart Stata and type {cmd:stdata360 check}. When the report ends with
 "The setup is ready", you can download. This is the easiest way, and the
 first one to try.
 
@@ -303,9 +303,10 @@ Python has already started with another Python, {cmd:stdata360 check} and
 {cmd:stdata360 check}.
 
 {phang}
-o If Python has already started when you run {cmd:stdata360 setup}, setup
-still runs, and ends by asking you to restart Stata before
-{cmd:stdata360 check} or {cmd:stdata360 get}.
+o {cmd:stdata360 setup} always ends by asking you to restart Stata before
+{cmd:stdata360 check}, so the steps are the same every time. The restart is
+required only if Python had already started when you ran setup; setup still
+runs then.
 
 {phang}
 o Setup never rebuilds a Python that Stata is using. If Stata already uses the
@@ -461,8 +462,8 @@ complete; nothing was changed){p_end}
 {synopt:{cmd:r(log)}}full path of the log{p_end}
 {synopt:{cmd:r(uv)}}the {cmd:uv} program that setup used{p_end}
 {synopt:{cmd:r(restart_needed)}}1 when Python had already started in the
-session, so Stata must be restarted before {cmd:stdata360 check}; 0
-otherwise (a number){p_end}
+session, so the restart before {cmd:stdata360 check} is required; 0 when it
+is only advised (a number){p_end}
 {p2colreset}{...}
 
 {pstd}

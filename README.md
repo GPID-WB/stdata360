@@ -44,6 +44,11 @@ On a Mac, type in Stata:
 
 ``` stata
 stdata360 setup
+```
+
+Then restart Stata and type:
+
+``` stata
 stdata360 check
 ```
 
@@ -61,7 +66,7 @@ What `stdata360 setup` does:
 - To use another folder, set the environment setting `STDATA360_HOME` to its full path (one that starts with `/`) before you start Stata. Use a folder for stdata360 only: setup deletes nothing it did not make, and stops if that folder holds a `python` or `cache` folder of yours.
 - To undo it, delete the folder `~/.local/share/stdata360`.
 
-After setup, `stdata360 check` and `stdata360 get` switch Stata to the private Python by themselves, for the session only, and say so. Stata can switch Python only before Python starts in a session. If Python has already started with another Python, they stop with code 8370: restart Stata and type the command again. If setup ran after Python had started, it asks you to restart Stata before `stdata360 check`. Setup never rebuilds a Python that Stata is using: if Stata already uses the private Python, it stops with code 8370 and changes nothing.
+After setup, `stdata360 check` and `stdata360 get` switch Stata to the private Python by themselves, for the session only, and say so. Stata can switch Python only before Python starts in a session. If Python has already started with another Python, they stop with code 8370: restart Stata and type the command again. Setup always ends by asking you to restart Stata before `stdata360 check`, so the steps are the same every time; the restart is required only if Python had already started in the session. Setup never rebuilds a Python that Stata is using: if Stata already uses the private Python, it stops with code 8370 and changes nothing.
 
 If setup cannot install `uv`, it shows one line to type in Terminal, `curl -LsSf https://astral.sh/uv/install.sh | sh`, and asks you to type `stdata360 setup` again. This line is `uv`'s standard installer: it puts `uv` in its usual place and may add a line to your Terminal startup file. Setup itself does not.
 
