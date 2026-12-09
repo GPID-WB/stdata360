@@ -1,0 +1,844 @@
+{
+  "edge_count": 8,
+  "edges": [
+    {
+      "edge_type": "decided_from",
+      "source": ".cg-docs/plans/2026-12-08-stdata360-setup.md",
+      "target": ".cg-docs/brainstorms/2026-12-08-stdata360-setup.md",
+      "target_missing": false
+    },
+    {
+      "edge_type": "reviews",
+      "source": ".cg-docs/reviews/2026-12-01-verify-stata-python-data360-review.md",
+      "target": ".cg-docs/plans/2026-12-01-verify-stata-python-data360.md",
+      "target_missing": false
+    },
+    {
+      "edge_type": "verifies",
+      "source": ".cg-docs/reviews/2026-12-01-verify-stata-python-data360-verify-review-2.md",
+      "target": ".cg-docs/reviews/2026-12-01-verify-stata-python-data360-review.md",
+      "target_missing": false
+    },
+    {
+      "edge_type": "verifies",
+      "source": ".cg-docs/reviews/2026-12-01-verify-stata-python-data360-verify-review.md",
+      "target": ".cg-docs/reviews/2026-12-01-verify-stata-python-data360-review.md",
+      "target_missing": false
+    },
+    {
+      "edge_type": "reviews",
+      "source": ".cg-docs/reviews/2026-12-03-stdata360-installable-pilot-review.md",
+      "target": ".cg-docs/plans/2026-12-03-stdata360-installable-pilot.md",
+      "target_missing": false
+    },
+    {
+      "edge_type": "verifies",
+      "source": ".cg-docs/reviews/2026-12-03-stdata360-installable-pilot-verify-review.md",
+      "target": ".cg-docs/reviews/2026-12-03-stdata360-installable-pilot-review.md",
+      "target_missing": false
+    },
+    {
+      "edge_type": "reviews",
+      "source": ".cg-docs/reviews/2026-12-08-stdata360-setup-review.md",
+      "target": ".cg-docs/plans/2026-12-08-stdata360-setup.md",
+      "target_missing": false
+    },
+    {
+      "edge_type": "references",
+      "source": ".cg-docs/brainstorms/2026-12-08-stdata360-setup.md",
+      "target": ".cg-docs/plans/2026-12-08-stdata360-setup.md",
+      "target_missing": false
+    }
+  ],
+  "entities": [
+    {
+      "date": "2026-12-08",
+      "entity_type": "brainstorm",
+      "path": ".cg-docs/brainstorms/2026-12-08-stdata360-setup.md",
+      "slug": "2026-12-08-stdata360-setup",
+      "status": "decided",
+      "summary": "<!-- Valid status values: decided, in-progress, abandoned -->",
+      "tags": [
+        "setup",
+        "python",
+        "uv",
+        "py-xcore",
+        "installation",
+        "stata"
+      ],
+      "title": "stdata360 setup: a private Python with the tested py-xcore, used automatically",
+      "top_keywords": [
+        "shell",
+        "python set exec",
+        "stdata360 setup",
+        "stdata360 check",
+        "python",
+        "py-xcore",
+        "setup",
+        "python query",
+        "stdata360 get",
+        "the stata"
+      ]
+    },
+    {
+      "date": "2026-12-01",
+      "entity_type": "plan",
+      "path": ".cg-docs/plans/2026-12-01-verify-stata-python-data360.md",
+      "slug": "2026-12-01-verify-stata-python-data360",
+      "status": "completed",
+      "summary": "Verify that Stata can call the preliminary `py_xcore` client and load the Kenya population series defined by `temp/toy-example.qmd`.",
+      "tags": [
+        "stata",
+        "python",
+        "data360",
+        "integration-test"
+      ],
+      "title": "Verify Stata retrieves Data360 data through Python",
+      "top_keywords": [
+        "py_xcore",
+        "temp/toy-example.qmd",
+        "stata",
+        "python",
+        "verify_data360.do",
+        "data360",
+        "df_wdi_population",
+        "wb.dec",
+        "tests/verify_data360.do",
+        "do tests/verify_data360.do"
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "entity_type": "plan",
+      "path": ".cg-docs/plans/2026-12-03-stdata360-installable-pilot.md",
+      "slug": "2026-12-03-stdata360-installable-pilot",
+      "status": "completed",
+      "summary": "Give a teammate a Stata package they can install with `net install` and use for one real task: check their setup with `stdata360 check`, read `help stdata360`, and download the Kenya population series into a new named frame (a separate table in Stata memory) with `stdata360 get`.",
+      "tags": [
+        "stata",
+        "python",
+        "data360",
+        "package",
+        "net-install",
+        "frames",
+        "pilot"
+      ],
+      "title": "First installable stdata360 pilot: install, help, check, and one Kenya download",
+      "top_keywords": [
+        "py-xcore",
+        "readme.md",
+        "profile.do",
+        "stdata360.ado",
+        "stdata360_handoff.py",
+        "download_failed",
+        "net install",
+        "help stdata360",
+        "replace",
+        "plus"
+      ]
+    },
+    {
+      "date": "2026-12-08",
+      "entity_type": "plan",
+      "path": ".cg-docs/plans/2026-12-08-stdata360-setup.md",
+      "slug": "2026-12-08-stdata360-setup",
+      "status": "completed",
+      "summary": "Add `stdata360 setup`, one command that makes a private Python 3.13 with py-xcore 0.7.0 in a folder that stdata360 picks. After it runs, `stdata360 check` and `stdata360 get` switch Stata to that Python by themselves, for the session only, so the user never types `python set exec`. This is milestone 3 of the roadmap, on the owner's Mac.",
+      "tags": [
+        "setup",
+        "python",
+        "uv",
+        "py-xcore",
+        "stata",
+        "installation"
+      ],
+      "title": "stdata360 setup: a private Python with py-xcore 0.7.0, used automatically (Mac)",
+      "top_keywords": [
+        "stdata360_setup.sh",
+        "stdata360.ado",
+        "stdata360 setup",
+        ".venv",
+        "stdata360 check",
+        "setup",
+        "ready",
+        "net install",
+        "test scenarios",
+        "stdata360_handoff.py"
+      ]
+    },
+    {
+      "date": "2026-12-01",
+      "entity_type": "review",
+      "path": ".cg-docs/reviews/2026-12-01-verify-stata-python-data360-review.md",
+      "slug": "2026-12-01-verify-stata-python-data360-review",
+      "status": "",
+      "summary": "**Verdict: Request changes.** The test-service run confirms the local Stata-to-Python connection and equality of imported values for 36 rows. The test can still report success without verifying which series it received. No P0 findings; one P1 and three P2 findings. Four finding IDs, all open.",
+      "tags": [],
+      "title": "2026-12-01-verify-stata-python-data360-review",
+      "top_keywords": [
+        "verification",
+        "2026-12-01-verify-stata-python-data360.md",
+        "verify_data360.do",
+        "fix",
+        "review",
+        "offline",
+        "findings",
+        "data360",
+        "data-risk",
+        "uga"
+      ]
+    },
+    {
+      "date": "2026-12-01",
+      "entity_type": "review",
+      "path": ".cg-docs/reviews/2026-12-01-verify-stata-python-data360-verify-review-2.md",
+      "slug": "2026-12-01-verify-stata-python-data360-verify-review-2",
+      "status": "",
+      "summary": "Scope: `README.md` and the four Data360 test files in the local working tree relative to `134cdf2`. The previous verification report records the three fixes under review. These checks do not apply to the published draft pull request. No implementation changes were made.",
+      "tags": [],
+      "title": "2026-12-01-verify-stata-python-data360-verify-review-2",
+      "top_keywords": [
+        "ken",
+        "readme.md",
+        "reference.json",
+        "data360",
+        "request",
+        "verification",
+        "findings",
+        "uga",
+        "fix",
+        "executed"
+      ]
+    },
+    {
+      "date": "2026-12-01",
+      "entity_type": "review",
+      "path": ".cg-docs/reviews/2026-12-01-verify-stata-python-data360-verify-review.md",
+      "slug": "2026-12-01-verify-stata-python-data360-verify-review",
+      "status": "",
+      "summary": "Scope: the five implementation, test, and README files in the working tree relative to `134cdf2`, including untracked tests. The parent review is context. Unrelated ClickUp setup files and the production Data360 service are out of scope. No fixes were applied in verification mode.",
+      "tags": [],
+      "title": "2026-12-01-verify-stata-python-data360-verify-review",
+      "top_keywords": [
+        "data360_reference.py",
+        "verify_data360.do",
+        "findings",
+        "data360",
+        "verification",
+        "fix",
+        "evidence",
+        "134cdf2",
+        "tests/test_data360_reference.py:22-26",
+        "tests/data360_reference.py:60-62"
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "entity_type": "review",
+      "path": ".cg-docs/reviews/2026-12-03-stdata360-installable-pilot-review.md",
+      "slug": "2026-12-03-stdata360-installable-pilot-review",
+      "status": "",
+      "summary": "**Review mode**: full (auto-routing: the change adds an install path, a security-risk trigger). Mandatory emphasis: data quality, testing, adversarial probing.",
+      "tags": [],
+      "title": "2026-12-03-stdata360-installable-pilot-review",
+      "top_keywords": [
+        "stdata360.ado",
+        "readme.md",
+        "environment.json",
+        "stdata360",
+        "fix",
+        "check_table",
+        "macval()",
+        "origin/main",
+        "_all",
+        "_n"
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "entity_type": "review",
+      "path": ".cg-docs/reviews/2026-12-03-stdata360-installable-pilot-verify-review.md",
+      "slug": "2026-12-03-stdata360-installable-pilot-verify-review",
+      "status": "",
+      "summary": "**Review mode**: verify, light depth. Two read-only reviewers ran in parallel, as the project's verify mode prescribes: code quality, and testing. Each received the parent review's `fixed` list and its suppression rules: P0 and P1 always reported; P2 and P3 suppressed only inside a block listed as fixed; cross-file breakage always reported; when in doubt, report. Probes stayed in `~/temp/stdata360-pilot/verify-review/`. No request reached Data360, ClickUp or GitHub.",
+      "tags": [],
+      "title": "2026-12-03-stdata360-installable-pilot-verify-review",
+      "top_keywords": [
+        "macval()",
+        "frame()",
+        "pilot_get_offline.do",
+        "fixed",
+        "review",
+        "filewrite",
+        "incomplete",
+        "confirm new frame",
+        "str#",
+        "readme.md"
+      ]
+    },
+    {
+      "date": "2026-12-08",
+      "entity_type": "review",
+      "path": ".cg-docs/reviews/2026-12-08-stdata360-setup-review.md",
+      "slug": "2026-12-08-stdata360-setup-review",
+      "status": "",
+      "summary": "Six agents covered the ten roles of a full review: adversarial; code quality; testing; architecture with performance; documentation; reproducibility with data quality, version control and learnings. Each finding is listed with its outcome. \"Fixed\" means changed in commit `3649e77` and covered by a test that ran in the final run (`~/temp/stdata360-setup/run-11 final`).",
+      "tags": [],
+      "title": "Review of stdata360 setup (feat/stdata360-setup)",
+      "top_keywords": [
+        "stdata360_home",
+        "switch",
+        "setup-offline/guards",
+        "setup-offline/messages",
+        "uv pip list",
+        "mata clear",
+        ".venv",
+        "setup",
+        "stdata360",
+        "review"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "entity_type": "solution",
+      "path": ".cg-docs/solutions/build-errors/2026-12-09-ship-a-shell-script-inside-a-stata-ado-file.md",
+      "slug": "2026-12-09-ship-a-shell-script-inside-a-stata-ado-file",
+      "status": "",
+      "summary": "`stdata360 setup` runs a POSIX shell script. `net install` does not install `.sh` files, so the script cannot travel as its own file.",
+      "tags": [
+        "stata",
+        "net-install",
+        "ado-file",
+        "shell-script",
+        "file-write",
+        "compound-quotes",
+        "packaging"
+      ],
+      "title": "net install does not copy .sh files: ship a shell script inside the ado-file and test the copy byte for byte",
+      "top_keywords": [
+        "stdata360_setup.sh",
+        "net install",
+        "shell",
+        "ado-file",
+        ".sh",
+        "fileread()",
+        "script",
+        "stata",
+        "inside",
+        "ship"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "entity_type": "solution",
+      "path": ".cg-docs/solutions/environment-issues/2026-12-09-mata-functions-in-ado-files-vanish-after-mata-clear.md",
+      "slug": "2026-12-09-mata-functions-in-ado-files-vanish-after-mata-clear",
+      "status": "",
+      "summary": "`stdata360 check` stopped with `r(3499)` (function not found) after a user typed `mata clear` in the same session. The review found it; a test confirmed it.",
+      "tags": [
+        "stata",
+        "mata",
+        "ado-file",
+        "mata-clear",
+        "r3499",
+        "robustness"
+      ],
+      "title": "Mata functions defined in an ado-file vanish after mata clear: use one-line Mata statements",
+      "top_keywords": [
+        "mata",
+        "mata clear",
+        "ado-file",
+        "mata:",
+        "functions",
+        "clear",
+        "defined",
+        "vanish",
+        "problem",
+        "root"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "entity_type": "solution",
+      "path": ".cg-docs/solutions/environment-issues/2026-12-09-onedrive-sync-truncates-stata-test-logs.md",
+      "slug": "2026-12-09-onedrive-sync-truncates-stata-test-logs",
+      "status": "",
+      "summary": "In one stdata360 test run, `setup-offline/main` and `main-spaces` failed: the captured message log lost its end, so text checks failed. The same code passed when rerun directly in Stata, and passed in the next run in a folder outside OneDrive.",
+      "tags": [
+        "onedrive",
+        "file-sync",
+        "stata",
+        "logs",
+        "flaky-tests",
+        "run-folder",
+        "macos"
+      ],
+      "title": "OneDrive sync can truncate log files that Stata rewrites quickly: run test folders outside OneDrive",
+      "top_keywords": [
+        "onedrive",
+        "stata",
+        "sync",
+        "truncate",
+        "rewrites",
+        "quickly",
+        "main-spaces",
+        "problem",
+        "root",
+        "cause"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "entity_type": "solution",
+      "path": ".cg-docs/solutions/environment-issues/2026-12-09-safe-private-python-with-uv-from-stata.md",
+      "slug": "2026-12-09-safe-private-python-with-uv-from-stata",
+      "status": "",
+      "summary": "The review of `stdata360 setup` found that the first version could: - delete a user's own `python` or `cache` folder (`rm -rf` on whatever was there, with any `STDATA360_HOME`, even relative); - leave installed files pointing into uv's cache, which setup removes afterwards; - build a Python for another chip type than Stata's (an Intel uv, or Stata under Rosetta), which Stata cannot load; - let two setups write into one folder at once; - write to `~/.cache/uv` outside its own folder.",
+      "tags": [
+        "uv",
+        "python",
+        "stata",
+        "private-python",
+        "macos",
+        "apple-silicon",
+        "rosetta",
+        "venv",
+        "rm-rf",
+        "lock"
+      ],
+      "title": "Building a private Python with uv from Stata safely: own folder, chip type, copies, lock, delete only what you made",
+      "top_keywords": [
+        "python",
+        "stata",
+        "cache",
+        "rm -rf",
+        "building",
+        "private",
+        "safely",
+        "stdata360_setup.sh",
+        "lock",
+        "home"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "entity_type": "solution",
+      "path": ".cg-docs/solutions/environment-issues/2026-12-09-stata-batch-on-mac-reports-unix.md",
+      "slug": "2026-12-09-stata-batch-on-mac-reports-unix",
+      "status": "",
+      "summary": "`stdata360 setup` is Mac-only and refused to run (code 8368, \"Mac only\") in every batch test on a Mac.",
+      "tags": [
+        "stata",
+        "macos",
+        "c(os)",
+        "c(machine_type)",
+        "batch-mode",
+        "platform-detection"
+      ],
+      "title": "Stata on a Mac can report c(os) as Unix: also test c(machine_type)",
+      "top_keywords": [
+        "stata",
+        "mac",
+        "unix",
+        "report",
+        "darwin",
+        "problem",
+        "root",
+        "cause",
+        "solution",
+        "prevention"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "entity_type": "solution",
+      "path": ".cg-docs/solutions/git-workflows/2026-12-09-closing-records-before-the-final-check.md",
+      "slug": "2026-12-09-closing-records-before-the-final-check",
+      "status": "",
+      "summary": "After stdata360 PR #5 was merged, the plan was still `active`, the roadmap feature `active` and the state file said \"V11 running\". Main takes no direct commits, so a second pull request (#6) was needed only for four record files.",
+      "tags": [
+        "pull-request",
+        "commit-status",
+        "local-checks",
+        "roadmap",
+        "plan-status",
+        "merge",
+        "process"
+      ],
+      "title": "Commit the closing records inside the pull request, before the final check",
+      "top_keywords": [
+        "active",
+        "commit",
+        "records",
+        "pull",
+        "request",
+        "closing",
+        "final",
+        "inside",
+        "done",
+        "completed-date"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "entity_type": "solution",
+      "path": ".cg-docs/solutions/testing-patterns/2026-12-09-network-blocking-proxy-also-blocks-stata-net-install.md",
+      "slug": "2026-12-09-network-blocking-proxy-also-blocks-stata-net-install",
+      "status": "",
+      "summary": "The final check of stdata360 PR #5 installs the package from the GitHub raw address of the head commit. Two sessions, `setup-offline/uv-unavailable` and `switch/get-switch`, failed with `r(677)` (remote connection failed) at `net install`, twice in a row. Every earlier run passed, because it installed from a local folder.",
+      "tags": [
+        "stata",
+        "net-install",
+        "proxy",
+        "offline-tests",
+        "https_proxy",
+        "github-raw",
+        "test-runner"
+      ],
+      "title": "A test that blocks the network with a proxy also blocks Stata's net install from a web address",
+      "top_keywords": [
+        "blocks",
+        "https_proxy",
+        "stata",
+        "proxy",
+        "all_proxy",
+        "no_proxy",
+        "net install",
+        "install",
+        "test",
+        "network"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "entity_type": "solution",
+      "path": ".cg-docs/solutions/testing-patterns/2026-12-09-set-environment-settings-inside-a-stata-session-from-python.md",
+      "slug": "2026-12-09-set-environment-settings-inside-a-stata-session-from-python",
+      "status": "",
+      "summary": "stdata360 tests had to give `STDATA360_HOME` values with a backtick, a double quote, a backslash, a line feed or a carriage return, and had to change settings such as `STDATA360_SETUP_PATH` between steps of one session. Stata has no `setenv`, and such characters cannot be written into a do-file line without Stata reading them as its own syntax.",
+      "tags": [
+        "stata",
+        "python",
+        "os.environ",
+        "environment-variables",
+        "shell",
+        "testing",
+        "special-characters"
+      ],
+      "title": "Set environment settings inside one Stata session from Python, for values a do-file cannot carry",
+      "top_keywords": [
+        "python:",
+        "shell",
+        "stata",
+        "python",
+        "environment",
+        "session",
+        "settings",
+        "inside",
+        "stdata360_home",
+        "stdata360_setup_path"
+      ]
+    },
+    {
+      "date": "2026-12-07",
+      "entity_type": "strategy",
+      "path": ".cg-docs/strategy/2026-12-07-post-pilot-setup-first.md",
+      "slug": "2026-12-07-post-pilot-setup-first",
+      "status": "",
+      "summary": "- The first two milestones were done: the Stata to Python check (1 Dec) and the first installable pilot (3 Dec, PR #3, then README fix PR #4). - Roadmap: 3 milestones, 4 features (2 done, 2 unstarted ideas in \"Later improvements\"). - The charter's Current Focus still described the 1 Dec check. - Open pilot items: the owner opening `help stdata360` in the Stata window (optional), and recording lessons with `/cg-compound`.",
+      "tags": [],
+      "title": "After the pilot: one-command setup first, then an internal test round",
+      "top_keywords": [
+        "stdata360 setup",
+        "data360_1",
+        "session",
+        "current focus",
+        "setup",
+        "pilot",
+        "one-command",
+        "roadmap.json",
+        "charter",
+        "one-command-setup-tested-by-owner"
+      ]
+    },
+    {
+      "date": "",
+      "entity_type": "feature",
+      "path": "roadmap.json#initial-focus",
+      "slug": "initial-focus",
+      "status": "done",
+      "summary": "Verify that Stata calls Python correctly and retrieves the expected Data360 data.",
+      "tags": [],
+      "title": "Verify that Stata calls Python correctly and retrieves the expected Data360 data.",
+      "top_keywords": [
+        "temp/",
+        "python",
+        "verify",
+        "stata",
+        "correctly",
+        "retrieves",
+        "expected",
+        "data360",
+        "package",
+        "feature"
+      ]
+    },
+    {
+      "date": "",
+      "entity_type": "feature",
+      "path": "roadmap.json#install-help-setup-check-and-one-kenya-download",
+      "slug": "install-help-setup-check-and-one-kenya-download",
+      "status": "done",
+      "summary": "Install, help, setup check, and one Kenya download",
+      "tags": [],
+      "title": "Install, help, setup check, and one Kenya download",
+      "top_keywords": [
+        "setup",
+        "kenya",
+        "install",
+        "help",
+        "download",
+        "installable",
+        "feature",
+        "milestone",
+        "stdata360",
+        "pilot"
+      ]
+    },
+    {
+      "date": "",
+      "entity_type": "feature",
+      "path": "roadmap.json#stdata360-setup-command",
+      "slug": "stdata360-setup-command",
+      "status": "done",
+      "summary": "stdata360 setup: make a private Python with the tested py-xcore in a folder the package picks, and point Stata to it",
+      "tags": [],
+      "title": "stdata360 setup: make a private Python with the tested py-xcore in a folder the package picks, and point Stata to it",
+      "top_keywords": [
+        "setup",
+        "tested",
+        "stdata360",
+        "private",
+        "python",
+        "py-xcore",
+        "folder",
+        "package",
+        "picks",
+        "point"
+      ]
+    },
+    {
+      "date": "",
+      "entity_type": "feature",
+      "path": "roadmap.json#default-frame-names",
+      "slug": "default-frame-names",
+      "status": "idea",
+      "summary": "Default frame names in a simple sequence such as data360_1 (ClickUp 1gar0bkpax5)",
+      "tags": [],
+      "title": "Default frame names in a simple sequence such as data360_1 (ClickUp 1gar0bkpax5)",
+      "top_keywords": [
+        "default",
+        "frame",
+        "simple",
+        "sequence",
+        "data360_1",
+        "clickup",
+        "gar0bkpax5",
+        "owner",
+        "feature",
+        "milestone"
+      ]
+    },
+    {
+      "date": "",
+      "entity_type": "feature",
+      "path": "roadmap.json#clear-message-when-a-series-has-no-data",
+      "slug": "clear-message-when-a-series-has-no-data",
+      "status": "idea",
+      "summary": "A series with no data stops with a clear message and its own failure code, and creates no frame",
+      "tags": [],
+      "title": "A series with no data stops with a clear message and its own failure code, and creates no frame",
+      "top_keywords": [
+        "clear",
+        "series",
+        "stops",
+        "message",
+        "failure",
+        "creates",
+        "frame",
+        "owner",
+        "feature",
+        "milestone"
+      ]
+    },
+    {
+      "date": "",
+      "entity_type": "feature",
+      "path": "roadmap.json#setup-works-on-bank-windows-laptops-and-leaves-existing-python-untouched",
+      "slug": "setup-works-on-bank-windows-laptops-and-leaves-existing-python-untouched",
+      "status": "idea",
+      "summary": "stdata360 setup works on World Bank Windows laptops and leaves an existing Python (such as Anaconda) untouched",
+      "tags": [],
+      "title": "stdata360 setup works on World Bank Windows laptops and leaves an existing Python (such as Anaconda) untouched",
+      "top_keywords": [
+        "world bank windows",
+        "mac\nobjective",
+        "bank",
+        "windows",
+        "stdata360",
+        "setup",
+        "works",
+        "world",
+        "laptops",
+        "leaves"
+      ]
+    },
+    {
+      "date": "",
+      "entity_type": "feature",
+      "path": "roadmap.json#one-page-tester-guide-for-mac-and-windows",
+      "slug": "one-page-tester-guide-for-mac-and-windows",
+      "status": "idea",
+      "summary": "One-page tester guide with exact commands for Mac and Windows",
+      "tags": [],
+      "title": "One-page tester guide with exact commands for Mac and Windows",
+      "top_keywords": [
+        "windows\nmilestone",
+        "mac\nobjective",
+        "mac",
+        "windows",
+        "one-page",
+        "tester",
+        "guide",
+        "exact",
+        "commands",
+        "feature"
+      ]
+    },
+    {
+      "date": "",
+      "entity_type": "feature",
+      "path": "roadmap.json#light-automatic-github-checks",
+      "slug": "light-automatic-github-checks",
+      "status": "idea",
+      "summary": "Add light automatic GitHub checks on pull requests, kept loose while the package changes often",
+      "tags": [],
+      "title": "Add light automatic GitHub checks on pull requests, kept loose while the package changes often",
+      "top_keywords": [
+        "light",
+        "automatic",
+        "github",
+        "pull",
+        "requests",
+        "loose",
+        "while",
+        "package",
+        "changes",
+        "often"
+      ]
+    },
+    {
+      "date": "",
+      "entity_type": "feature",
+      "path": "roadmap.json#rewrite-help-once-the-python-library-is-stable",
+      "slug": "rewrite-help-once-the-python-library-is-stable",
+      "status": "idea",
+      "summary": "Rewrite the help file once the Python library interface is stable",
+      "tags": [],
+      "title": "Rewrite the help file once the Python library interface is stable",
+      "top_keywords": [
+        "python",
+        "library",
+        "stable",
+        "rewrite",
+        "help",
+        "once",
+        "interface",
+        "feature",
+        "milestone",
+        "later"
+      ]
+    },
+    {
+      "date": "",
+      "entity_type": "feature",
+      "path": "roadmap.json#run-py-xcore-as-a-separate-program",
+      "slug": "run-py-xcore-as-a-separate-program",
+      "status": "idea",
+      "summary": "Run py-xcore as a separate program instead of inside Stata, only if stdata360 setup runs into trouble",
+      "tags": [],
+      "title": "Run py-xcore as a separate program instead of inside Stata, only if stdata360 setup runs into trouble",
+      "top_keywords": [
+        "py-xcore",
+        "separate",
+        "program",
+        "instead",
+        "inside",
+        "stata",
+        "stdata360",
+        "setup",
+        "trouble",
+        "feature"
+      ]
+    }
+  ],
+  "entity_count": 29,
+  "generated": "2026-12-09",
+  "schema_version": "0.2.0",
+  "topic_count": 3,
+  "topics": [
+    {
+      "entity_count": 9,
+      "entity_paths": [
+        ".cg-docs/reviews/2026-12-08-stdata360-setup-review.md",
+        ".cg-docs/solutions/build-errors/2026-12-09-ship-a-shell-script-inside-a-stata-ado-file.md",
+        ".cg-docs/solutions/environment-issues/2026-12-09-mata-functions-in-ado-files-vanish-after-mata-clear.md",
+        ".cg-docs/solutions/environment-issues/2026-12-09-onedrive-sync-truncates-stata-test-logs.md",
+        ".cg-docs/solutions/environment-issues/2026-12-09-safe-private-python-with-uv-from-stata.md",
+        ".cg-docs/solutions/environment-issues/2026-12-09-stata-batch-on-mac-reports-unix.md",
+        ".cg-docs/solutions/git-workflows/2026-12-09-closing-records-before-the-final-check.md",
+        ".cg-docs/solutions/testing-patterns/2026-12-09-network-blocking-proxy-also-blocks-stata-net-install.md",
+        ".cg-docs/solutions/testing-patterns/2026-12-09-set-environment-settings-inside-a-stata-session-from-python.md"
+      ],
+      "keywords": [
+        "stata",
+        "cause",
+        "prevention"
+      ],
+      "label": "Stata / Cause / Prevention",
+      "slug": "stata-cause-prevention"
+    },
+    {
+      "entity_count": 5,
+      "entity_paths": [
+        "roadmap.json#initial-focus",
+        "roadmap.json#stdata360-setup-command",
+        "roadmap.json#setup-works-on-bank-windows-laptops-and-leaves-existing-python-untouched",
+        "roadmap.json#one-page-tester-guide-for-mac-and-windows",
+        "roadmap.json#run-py-xcore-as-a-separate-program"
+      ],
+      "keywords": [
+        "python",
+        "stata",
+        "setup"
+      ],
+      "label": "Python / Stata / Setup",
+      "slug": "python-stata-setup"
+    },
+    {
+      "entity_count": 3,
+      "entity_paths": [
+        ".cg-docs/reviews/2026-12-01-verify-stata-python-data360-review.md",
+        ".cg-docs/reviews/2026-12-01-verify-stata-python-data360-verify-review-2.md",
+        ".cg-docs/reviews/2026-12-01-verify-stata-python-data360-verify-review.md"
+      ],
+      "keywords": [
+        "verification",
+        "fix",
+        "verify_data360.do"
+      ],
+      "label": "Verification / Fix / Verify_Data360.Do",
+      "slug": "verification-fix-verify-data360-do"
+    }
+  ]
+}
