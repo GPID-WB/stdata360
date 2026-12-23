@@ -1,4 +1,4 @@
-*! version 0.2.0  08dec2026
+*! version 0.3.0  23dec2026
 // stdata360: download World Bank Data360 data into Stata (pilot).
 //
 // Only the Python library py-xcore contacts Data360. This file owns the
@@ -47,8 +47,6 @@ end
 
 * ---- 2. Pilot placeholders ---------------------------------------------------
 // Values that open decisions will replace. Change them here and nowhere else.
-// The third placeholder, which library errors count as a failed download,
-// belongs to the Python handoff.
 
 program define stdata360_settings, rclass
     version 16
@@ -57,19 +55,20 @@ program define stdata360_settings, rclass
     // *! line of stdata360.sthlp and in the description in stdata360.pkg.
     // A unit test checks all four. Change it whenever either this file or
     // stdata360_handoff.py changes: the setup check compares only the number.
-    return local version "0.2.0"
+    return local version "0.3.0"
     // Placeholder: installable Python release. The tested py-xcore for now:
-    // release 0.7.0, installed from its release-tag zip. An install from the
+    // release 0.9.0, installed from its release-tag zip. An install from the
     // zip records the zip's address; an install from git records the commit.
     // The check accepts either.
-    return local pyxcore_version "0.7.0"
-    return local pyxcore_commit "259d334fe409bf04cf3cab0674b1a3dd42be8ed4"
-    return local pyxcore_archive "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip"
+    return local pyxcore_version "0.9.0"
+    return local pyxcore_commit "0c43e68c18578df5fde3b866a4aa9dc46110d86b"
+    return local pyxcore_archive "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip"
+    return local pyxcore_constraints "https://github.com/tonyfujs/py-xcore/releases/download/v0.9.0/constraints.txt"
     return local pyxcore_source "https://github.com/tonyfujs/py-xcore"
     // Placeholder: service settings. The Data360 test service only for now.
     return local endpoint "https://idpms-qa.worldbank.org/disseminate/sdmx"
     // stdata360's own supported Python range, and the one tested version.
-    // py-xcore 0.7.0 also installs on Python 3.14; on 3.15 one of its
+    // py-xcore 0.9.0 also installs on Python 3.14; on 3.15 one of its
     // libraries (pyarrow) does not install yet.
     return local python_min "3.11"
     return local python_max "3.14"
@@ -108,6 +107,8 @@ program define stdata360_fail
     local setup_unavailable   8368
     local setup_failed        8369
     local python_other_started 8370
+    local request_refused     8371
+    local no_data             8372
     if "``failure''" == "" {
         display as error "stdata360: no return code is defined for `failure'."
         exit 197
@@ -292,7 +293,7 @@ program define stdata360_setup, rclass
         exit 198
     }
     stdata360_settings
-    foreach name in private_python pyxcore_archive pyxcore_version uv_installer {
+    foreach name in private_python pyxcore_archive pyxcore_version uv_installer pyxcore_constraints {
         local `name' `"`r(`name')'"'
     }
     if !`r(mac)' {
@@ -348,7 +349,7 @@ program define stdata360_setup, rclass
     display as text `"Setting up a private Python for stdata360 in `home'."'
     display as text "The first time, this downloads about 100 to 200 MB and can take a few minutes."
     display as text "Stata waits until it is done."
-    shell /bin/sh "`script'" "`status'" "`home'" "`private_python'" "`pyxcore_archive'" "`pyxcore_version'" "`uv_installer'"
+    shell /bin/sh "`script'" "`status'" "`home'" "`private_python'" "`pyxcore_archive'" "`pyxcore_version'" "`uv_installer'" "`pyxcore_constraints'"
 
     // Read the status file: key=value lines.
     foreach key in status step uv python_exec python_version pyxcore_version {
@@ -470,7 +471,7 @@ program define stdata360_guidance
     version 16
     args failure pyversion pyexec started found form
     stdata360_settings
-    foreach name in version pyxcore_version pyxcore_archive ///
+    foreach name in version pyxcore_version pyxcore_archive pyxcore_constraints ///
         python_min python_max python_tested {
         local `name' `"`r(`name')'"'
     }
@@ -479,7 +480,7 @@ program define stdata360_guidance
     // On a Mac, stdata360 setup is the easiest fix for a missing or unusable
     // Python or py-xcore.
     local easiest = r(mac)
-    local manual_install `"uv pip install --python "`pyexec'" 'py-xcore @ `pyxcore_archive''"'
+    local manual_install `"uv pip install --python "`pyexec'" 'py-xcore @ `pyxcore_archive'' -c `pyxcore_constraints'"'
     stdata360_private_python
     local home "its own folder"
     if "`r(unsafe)'" != "1" & `"`r(home)'"' != "" local home `"`r(home)'"'
@@ -612,7 +613,7 @@ program define stdata360_guidance
         display as error "    1. Install `range'. `tested'."
         display as error "    2. In a terminal, not in Stata (on Windows, in PowerShell), install"
         display as error "       py-xcore `pyxcore_version' into that Python:"
-        display as error `"           {cmd:uv pip install --python "<full path to python>" 'py-xcore @ `pyxcore_archive''}"'
+        display as error `"           {cmd:uv pip install --python "<full path to python>" 'py-xcore @ `pyxcore_archive'' -c `pyxcore_constraints'}"'
         display as error "    3. Start a new Stata session and type:"
         display as error `"           {cmd:python set exec "<full path to python>"}"'
         display as error `"       Add {cmd:, permanently} if Stata should remember it."'
@@ -728,8 +729,7 @@ program define stdata360_get, rclass
     }
     frame rename `copy_frame' `frame'
 
-    if `rows' > 0 local look "list in 1/`=min(5, `rows')'"
-    else local look "describe"
+    local look "list in 1/`=min(5, `rows')'"
     local rows_word = cond(`rows' == 1, "row", "rows")
     local columns_word = cond(`columns' == 1, "column", "columns")
     display as text "stdata360: frame `frame' created, `rows' `rows_word' and" ///
@@ -837,7 +837,7 @@ program define stdata360_setup_script
     file write `fh' `"#"' _n
     file write `fh' `"# Usage:"' _n
     file write `fh' `"#   /bin/sh stdata360_setup.sh <status file> <home> <python version>"' _n
-    file write `fh' `"#       <py-xcore address> <py-xcore version> <uv installer address>"' _n
+    file write `fh' `"#       <py-xcore address> <py-xcore version> <uv installer address> <constraints address>"' _n
     file write `fh' `"#"' _n
     file write `fh' `"# The only result is the status file: key=value lines, written under a"' _n
     file write `fh' `"# temporary name and renamed at the end. The script always exits 0, because"' _n
@@ -857,6 +857,7 @@ program define stdata360_setup_script
     file write `fh' `"pyxcore_url=\${4:-}"' _n
     file write `fh' `"pyxcore_version=\${5:-}"' _n
     file write `fh' `"installer_url=\${6:-}"' _n
+    file write `fh' `"constraints=\${7:-}"' _n
     file write `fh' `""' _n
     file write `fh' `"# Stata opened from the Dock does not get Terminal's PATH, so the places where"' _n
     file write `fh' `"# uv usually lives are listed here. For tests only: STDATA360_SETUP_PATH, when"' _n
@@ -921,8 +922,8 @@ program define stdata360_setup_script
     file write `fh' `""' _n
     file write `fh' `"# ---- Arguments, folder and log ----"' _n
     file write `fh' `"if [ -z "\$status_file" ]; then exit 0; fi"' _n
-    file write `fh' `"if [ "\$#" -ne 6 ]; then finish failed arguments; fi"' _n
-    file write `fh' `"for value in "\$home" "\$python_version" "\$pyxcore_url" "\$pyxcore_version" "\$installer_url"; do"' _n
+    file write `fh' `"if [ "\$#" -ne 7 ]; then finish failed arguments; fi"' _n
+    file write `fh' `"for value in "\$home" "\$python_version" "\$pyxcore_url" "\$pyxcore_version" "\$installer_url" "\$constraints"; do"' _n
     file write `fh' `"    if [ -z "\$value" ]; then finish failed arguments; fi"' _n
     file write `fh' `"done"' _n
     file write `fh' `"# Only a full path: a relative one, or one starting with ~, would point"' _n
@@ -1006,7 +1007,7 @@ program define stdata360_setup_script
     file write `fh' `"expected="\$machine \$pyxcore_version \$pyxcore_url""' _n
     file write `fh' `"if [ -f "\$ready" ] && [ -x "\$env/bin/python" ]; then"' _n
     file write `fh' `"    found=\$(describe "\$env/bin/python") || found="""' _n
-    file write `fh' `"    if matches "\$found"; then"' _n
+    file write `fh' `"    if matches "\$found" && grep -Fxq "pyxcore_constraints=\$constraints" "\$ready"; then"' _n
     file write `fh' `"        python_exec=\$env/bin/python"' _n
     file write `fh' `"        found_python=\${found%% *}"' _n
     file write `fh' `"        found_pyxcore=\$pyxcore_version"' _n
@@ -1022,7 +1023,7 @@ program define stdata360_setup_script
     file write `fh' `"if ! "\$uv" venv --no-config --managed-python --python "cpython-\$python_version-macos-\$uv_machine-none" "\$env"; then"' _n
     file write `fh' `"    finish failed python"' _n
     file write `fh' `"fi"' _n
-    file write `fh' `"if ! "\$uv" pip install --no-config --python "\$env/bin/python" "py-xcore @ \$pyxcore_url"; then"' _n
+    file write `fh' `"if ! "\$uv" pip install --no-config --python "\$env/bin/python" "py-xcore @ \$pyxcore_url" -c "\$constraints"; then"' _n
     file write `fh' `"    finish failed pyxcore"' _n
     file write `fh' `"fi"' _n
     file write `fh' `"# Record the exact library versions installed, for later comparison."' _n
@@ -1037,7 +1038,7 @@ program define stdata360_setup_script
     file write `fh' `"found_python=\${found%% *}"' _n
     file write `fh' `"found_pyxcore=\$pyxcore_version"' _n
     file write `fh' `"# Last step: the ready file marks a complete private Python."' _n
-    file write `fh' `"printf 'pyxcore_version=%s\npyxcore_url=%s\n' "\$pyxcore_version" "\$pyxcore_url" > "\$ready" || finish failed ready"' _n
+    file write `fh' `"printf 'pyxcore_version=%s\npyxcore_url=%s\npyxcore_constraints=%s\n' "\$pyxcore_version" "\$pyxcore_url" "\$constraints" > "\$ready" || finish failed ready"' _n
     file write `fh' `"finish ready"' _n
     // END stdata360_setup.sh
     file close `fh'

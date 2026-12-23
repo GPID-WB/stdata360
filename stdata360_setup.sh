@@ -10,7 +10,7 @@
 #
 # Usage:
 #   /bin/sh stdata360_setup.sh <status file> <home> <python version>
-#       <py-xcore address> <py-xcore version> <uv installer address>
+#       <py-xcore address> <py-xcore version> <uv installer address> <constraints address>
 #
 # The only result is the status file: key=value lines, written under a
 # temporary name and renamed at the end. The script always exits 0, because
@@ -30,6 +30,7 @@ python_version=${3:-}
 pyxcore_url=${4:-}
 pyxcore_version=${5:-}
 installer_url=${6:-}
+constraints=${7:-}
 
 # Stata opened from the Dock does not get Terminal's PATH, so the places where
 # uv usually lives are listed here. For tests only: STDATA360_SETUP_PATH, when
@@ -94,8 +95,8 @@ matches() {
 
 # ---- Arguments, folder and log ----
 if [ -z "$status_file" ]; then exit 0; fi
-if [ "$#" -ne 6 ]; then finish failed arguments; fi
-for value in "$home" "$python_version" "$pyxcore_url" "$pyxcore_version" "$installer_url"; do
+if [ "$#" -ne 7 ]; then finish failed arguments; fi
+for value in "$home" "$python_version" "$pyxcore_url" "$pyxcore_version" "$installer_url" "$constraints"; do
     if [ -z "$value" ]; then finish failed arguments; fi
 done
 # Only a full path: a relative one, or one starting with ~, would point
@@ -179,7 +180,7 @@ echo "uv: $uv"
 expected="$machine $pyxcore_version $pyxcore_url"
 if [ -f "$ready" ] && [ -x "$env/bin/python" ]; then
     found=$(describe "$env/bin/python") || found=""
-    if matches "$found"; then
+    if matches "$found" && grep -Fxq "pyxcore_constraints=$constraints" "$ready"; then
         python_exec=$env/bin/python
         found_python=${found%% *}
         found_pyxcore=$pyxcore_version
@@ -195,7 +196,7 @@ rm -rf -- "$env" || finish failed python
 if ! "$uv" venv --no-config --managed-python --python "cpython-$python_version-macos-$uv_machine-none" "$env"; then
     finish failed python
 fi
-if ! "$uv" pip install --no-config --python "$env/bin/python" "py-xcore @ $pyxcore_url"; then
+if ! "$uv" pip install --no-config --python "$env/bin/python" "py-xcore @ $pyxcore_url" -c "$constraints"; then
     finish failed pyxcore
 fi
 # Record the exact library versions installed, for later comparison.
@@ -210,5 +211,5 @@ python_exec=$env/bin/python
 found_python=${found%% *}
 found_pyxcore=$pyxcore_version
 # Last step: the ready file marks a complete private Python.
-printf 'pyxcore_version=%s\npyxcore_url=%s\n' "$pyxcore_version" "$pyxcore_url" > "$ready" || finish failed ready
+printf 'pyxcore_version=%s\npyxcore_url=%s\npyxcore_constraints=%s\n' "$pyxcore_version" "$pyxcore_url" "$constraints" > "$ready" || finish failed ready
 finish ready
