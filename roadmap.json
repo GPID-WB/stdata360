@@ -33,7 +33,7 @@
       "id": "one-command-setup-tested-by-owner",
       "title": "One-command setup, tested by the owner",
       "objective": "The owner can install, set up with one command and download on a Mac, and common mistakes give clear messages.",
-      "status": "in-progress",
+      "status": "done",
       "features": [
         {
           "id": "stdata360-setup-command",
@@ -44,13 +44,13 @@
         {
           "id": "move-to-py-xcore-0-9-0",
           "title": "Step 1: use py-xcore 0.9.0 with its exact tested libraries, and give a wrong request and a service failure their own clear messages (ClickUp 1gar0bkq2jg)",
-          "status": "active",
+          "status": "done",
           "plan": ".cg-docs/plans/2026-12-23-py-xcore-090-clear-messages.md"
         },
         {
           "id": "clear-message-when-a-series-has-no-data",
           "title": "A series with no data stops with a clear message and its own failure code, and creates no frame (step 1, ClickUp 1gar0bkpcw0)",
-          "status": "active",
+          "status": "done",
           "plan": ".cg-docs/plans/2026-12-23-py-xcore-090-clear-messages.md"
         }
       ]

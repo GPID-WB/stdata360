@@ -1,7 +1,7 @@
 ---
 date: 2026-12-23
 title: "Step 1: py-xcore 0.9.0 with its tested libraries, and clear download messages"
-status: active
+status: completed
 scope: "Standard"
 brainstorm: null
 language: "both"
@@ -9,6 +9,7 @@ estimated-effort: "medium"
 deviation-policy: "ask"
 artifact-schema-version: 1
 phases: 2  # convenience hint -- may be stale; always recount from ## Phase headers
+completed-phases: [1, 2]
 tags: [py-xcore, setup, constraints, errors, no-data, stata, python]
 ---
 
