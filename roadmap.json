@@ -42,14 +42,52 @@
           "plan": ".cg-docs/plans/2026-12-08-stdata360-setup.md"
         },
         {
-          "id": "default-frame-names",
-          "title": "Default frame names in a simple sequence such as data360_1 (ClickUp 1gar0bkpax5)",
+          "id": "move-to-py-xcore-0-9-0",
+          "title": "Step 1: use py-xcore 0.9.0 with its exact tested libraries, and give a wrong request and a service failure their own clear messages (ClickUp 1gar0bkq2jg)",
+          "status": "active",
+          "plan": ".cg-docs/plans/2026-12-23-py-xcore-090-clear-messages.md"
+        },
+        {
+          "id": "clear-message-when-a-series-has-no-data",
+          "title": "A series with no data stops with a clear message and its own failure code, and creates no frame (step 1, ClickUp 1gar0bkpcw0)",
+          "status": "active",
+          "plan": ".cg-docs/plans/2026-12-23-py-xcore-090-clear-messages.md"
+        }
+      ]
+    },
+    {
+      "id": "functional-version-on-a-mac",
+      "title": "Functional version on a Mac",
+      "objective": "On a Mac, the owner can find a dataset, choose data by name and get numbers as numbers in a frame, in the Stata window and through the Stata MCP.",
+      "status": "planned",
+      "features": [
+        {
+          "id": "run-py-xcore-as-a-separate-program",
+          "title": "Step 2: run py-xcore as a separate program instead of inside Stata, so that stdata360 also works where Python has already started, such as the Stata MCP (ClickUp 1gar0bkq2jh)",
           "status": "idea",
           "plan": null
         },
         {
-          "id": "clear-message-when-a-series-has-no-data",
-          "title": "A series with no data stops with a clear message and its own failure code, and creates no frame",
+          "id": "numeric-values-arrive-as-numbers",
+          "title": "Step 3: numeric values arrive as numbers, and missing values as missing (ClickUp 1gar0bkq2jj)",
+          "status": "idea",
+          "plan": null
+        },
+        {
+          "id": "choose-data-by-name",
+          "title": "Step 3: choose data by name (country, sex, years) instead of only the series key, with optional start and end (ClickUp 1gar0bkq2jk)",
+          "status": "idea",
+          "plan": null
+        },
+        {
+          "id": "default-frame-names",
+          "title": "Step 3: default frame names in a simple sequence such as data360_1 (ClickUp 1gar0bkpax5)",
+          "status": "idea",
+          "plan": null
+        },
+        {
+          "id": "list-datasets-and-their-codes",
+          "title": "Step 4: list datasets and show a dataset's dimensions and codes (ClickUp 1gar0bkq2jm; listing every agency waits for py-xcore issue 60)",
           "status": "idea",
           "plan": null
         }
@@ -63,13 +101,13 @@
       "features": [
         {
           "id": "setup-works-on-bank-windows-laptops-and-leaves-existing-python-untouched",
-          "title": "stdata360 setup works on World Bank Windows laptops and leaves an existing Python (such as Anaconda) untouched",
+          "title": "Step 5: stdata360 setup works on World Bank Windows laptops and leaves an existing Python (such as Anaconda) untouched (ClickUp 1gar0bkpcw1)",
           "status": "idea",
           "plan": null
         },
         {
           "id": "one-page-tester-guide-for-mac-and-windows",
-          "title": "One-page tester guide with exact commands for Mac and Windows",
+          "title": "Step 5: one-page tester guide with exact commands for Mac and Windows (ClickUp 1gar0bkq2jn)",
           "status": "idea",
           "plan": null
         }
@@ -94,8 +132,20 @@
           "plan": null
         },
         {
-          "id": "run-py-xcore-as-a-separate-program",
-          "title": "Run py-xcore as a separate program instead of inside Stata, only if stdata360 setup runs into trouble",
+          "id": "use-the-production-data360-service",
+          "title": "Use the production Data360 service once its address is settled with the py-xcore developer",
+          "status": "idea",
+          "plan": null
+        },
+        {
+          "id": "labels-and-metadata",
+          "title": "Bring labels, units and source information along with the data",
+          "status": "idea",
+          "plan": null
+        },
+        {
+          "id": "large-downloads",
+          "title": "Large downloads: paging and a progress message",
           "status": "idea",
           "plan": null
         }
