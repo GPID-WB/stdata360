@@ -21,20 +21,24 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = PACKAGE_ROOT / "stdata360_setup.sh"
 COMMAND_FILE = PACKAGE_ROOT / "stdata360.ado"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
+    import run_pilot_checks
     import setup_script_copy
 finally:
     sys.path.pop(0)
 
 PYTHON = "3.13"
-PYXCORE = "0.7.0"
-ARCHIVE = "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip"
+PYXCORE = "0.9.0"
+ARCHIVE = "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip"
+CONSTRAINTS = "https://github.com/tonyfujs/py-xcore/releases/download/v0.9.0/constraints.txt"
 # The chip type the script runs with, as uname -m and Python both name it, and
 # as uv names it in a Python request.
 MACHINE = platform.machine()
@@ -158,7 +162,9 @@ class SetupScriptCase(unittest.TestCase):
         write_program(self.env / "bin" / "python", f"#!/bin/sh\necho '{answer}'\n")
         (self.env / "pyvenv.cfg").write_text("home = /earlier\n", encoding="utf-8")
         if ready:
-            (self.env / "stdata360-ready").write_text("earlier\n", encoding="utf-8")
+            (self.env / "stdata360-ready").write_text(
+                f"pyxcore_version={PYXCORE}\npyxcore_url={ARCHIVE}\n"
+                f"pyxcore_constraints={CONSTRAINTS}\n", encoding="utf-8")
 
     # ---- running ----
 
@@ -166,7 +172,7 @@ class SetupScriptCase(unittest.TestCase):
         """Run the script and return the status file as a dictionary."""
         if not arguments:
             arguments = (str(self.status), str(self.home), PYTHON, ARCHIVE, PYXCORE,
-                         installer or self.missing_installer())
+                         installer or self.missing_installer(), CONSTRAINTS)
         environment = {
             "HOME": str(self.user),
             "STDATA360_SETUP_PATH": f"{self.bin}:{SYSTEM_PATH}",
@@ -204,7 +210,7 @@ class SetupScriptCase(unittest.TestCase):
         ready = self.env / "stdata360-ready"
         self.assertTrue(ready.is_file())
         self.assertEqual(ready.read_text(encoding="utf-8"),
-                         f"pyxcore_version={PYXCORE}\npyxcore_url={ARCHIVE}\n")
+                         f"pyxcore_version={PYXCORE}\npyxcore_url={ARCHIVE}\npyxcore_constraints={CONSTRAINTS}\n")
         # The uv cache is removed after a successful run.
         self.assertFalse((self.home / "cache").exists())
 
@@ -228,7 +234,7 @@ class FindUvTests(SetupScriptCase):
         self.assertIn(f"uv venv --no-config --managed-python --python {UV_REQUEST} {self.env} "
                       f"{settings}", calls)
         self.assertIn(f"uv pip install --no-config --python {self.env}/bin/python "
-                      f"py-xcore @ {ARCHIVE} {settings}", calls)
+                      f"py-xcore @ {ARCHIVE} -c {CONSTRAINTS} {settings}", calls)
         # Every uv call keeps its cache in setup's folder.
         self.assertTrue(all(call.endswith(settings) for call in calls), calls)
         self.assertFalse(self.installer_record.exists())
@@ -280,7 +286,54 @@ class FindUvTests(SetupScriptCase):
         self.assertFalse(self.env.exists())
 
 
+class InstalledVersionsTests(unittest.TestCase):
+    def check_versions(self, python, numpy, constraints):
+        with tempfile.TemporaryDirectory() as folder:
+            site = Path(folder) / f"python/lib/python{python}/site-packages"
+            for name, version in (("numpy", numpy), ("py-xcore", PYXCORE)):
+                info = site / f"{name}-{version}.dist-info"
+                info.mkdir(parents=True)
+                (info / "METADATA").write_text(f"Name: {name}\nVersion: {version}\n")
+            with patch.object(run_pilot_checks.urllib.request, "urlopen",
+                              return_value=BytesIO(constraints.encode())):
+                return run_pilot_checks.check_installed_versions(Path(folder))
+
+    def test_numpy_depends_on_installed_python(self):
+        # The last line is copied from the 0.9.0 list: it is for other systems.
+        constraints = ("numpy==2.2.6 ; python_full_version < '3.14'\n"
+                       "numpy==2.3.0 ; python_full_version >= '3.14'\n"
+                       "tzdata==2026.3 ; sys_platform == 'emscripten' or sys_platform == 'win32'\n")
+        for python, expected, wrong in (("3.13", "2.2.6", "2.3.0"), ("3.14", "2.3.0", "2.2.6")):
+            with self.subTest(python=python):
+                self.assertTrue(self.check_versions(python, expected, constraints).passed)
+                self.assertFalse(self.check_versions(python, wrong, constraints).passed)
+
+    def test_system_condition_applies_only_to_this_system(self):
+        for system, passed in ((sys.platform, True), ("win32", False)):
+            with self.subTest(system=system):
+                line = f"numpy==2.2.6 ; sys_platform == 'emscripten' or sys_platform == '{system}'"
+                self.assertEqual(self.check_versions("3.13", "2.2.6", line).passed, passed)
+
+    def test_unsupported_condition_fails_even_for_matching_version(self):
+        for condition in ("platform_machine == 'arm64'", "sys_platform == 'win32' or os_name == 'posix'"):
+            with self.subTest(condition=condition):
+                result = self.check_versions("3.13", "2.2.6", f"numpy==2.2.6 ; {condition}")
+                self.assertFalse(result.passed)
+                self.assertIn(condition, result.detail)
+
+
 class RerunTests(SetupScriptCase):
+    def test_ready_requires_exact_constraints_line(self):
+        self.add_uv()
+        self.assert_ready(self.run_script())
+        ready = self.env / "stdata360-ready"
+        prefix = f"pyxcore_version={PYXCORE}\npyxcore_url={ARCHIVE}\n"
+        for line, expected in [("", "ready"), (f"pyxcore_constraints={CONSTRAINTS}.old", "ready"),
+                               (f"pyxcore_constraints={CONSTRAINTS}", "already")]:
+            with self.subTest(line=line):
+                ready.write_text(prefix + line + "\n")
+                self.assertEqual(self.run_script()["status"], expected)
+
     def test_second_run_reports_already_and_changes_nothing(self) -> None:
         self.add_uv()
         self.assert_ready(self.run_script())
@@ -308,7 +361,7 @@ class RerunTests(SetupScriptCase):
 
     def test_other_version_is_rebuilt(self) -> None:
         self.add_uv()
-        self.existing_env(f"3.13.14 {MACHINE} 0.6.0 {ARCHIVE}", ready=True)
+        self.existing_env(f"3.13.14 {MACHINE} 0.7.0 {ARCHIVE}", ready=True)
         self.assert_ready(self.run_script())
         self.assertTrue(any(call.startswith("uv venv --no-config") for call in self.uv_calls()))
 
@@ -368,7 +421,7 @@ class RerunTests(SetupScriptCase):
 class FailureTests(SetupScriptCase):
     def test_failed_verification_leaves_no_ready_file(self) -> None:
         self.add_uv()
-        self.extra_env["STANDIN_BUILD_ANSWER"] = f"3.13.14 {MACHINE} 0.6.0 {ARCHIVE}"
+        self.extra_env["STANDIN_BUILD_ANSWER"] = f"3.13.14 {MACHINE} 0.7.0 {ARCHIVE}"
         self.assert_failed(self.run_script(), "failed", "verify")
 
     def test_py_xcore_that_does_not_load_fails_at_verify(self) -> None:
@@ -390,15 +443,15 @@ class FailureTests(SetupScriptCase):
         # An old, complete environment of another version: the rebuild fails,
         # so no ready file may remain from the old one.
         self.add_uv()
-        self.existing_env(f"3.13.14 {MACHINE} 0.6.0 {ARCHIVE}", ready=True)
+        self.existing_env(f"3.13.14 {MACHINE} 0.7.0 {ARCHIVE}", ready=True)
         self.extra_env["STANDIN_FAIL"] = "pip"
         self.assert_failed(self.run_script(), "failed", "pyxcore")
 
     def test_empty_argument_is_refused(self) -> None:
         self.add_uv()
         full = [str(self.status), str(self.home), PYTHON, ARCHIVE, PYXCORE,
-                self.missing_installer()]
-        for position in range(1, 6):
+                self.missing_installer(), CONSTRAINTS]
+        for position in range(1, len(full)):
             with self.subTest(position=position):
                 arguments = list(full)
                 arguments[position] = ""
@@ -409,7 +462,8 @@ class FailureTests(SetupScriptCase):
 
     def test_wrong_number_of_arguments_is_refused(self) -> None:
         self.add_uv()
-        values = self.run_script(str(self.status), str(self.home), PYTHON)
+        values = self.run_script(str(self.status), str(self.home), PYTHON, ARCHIVE, PYXCORE,
+                                 self.missing_installer())
         self.assertEqual((values["status"], values["step"]), ("failed", "arguments"))
         self.assertEqual(self.uv_calls(), [])
 
@@ -425,7 +479,7 @@ class FailureTests(SetupScriptCase):
         for home in ("relative/stdata", "~/stdata", "./stdata"):
             with self.subTest(home=home):
                 values = self.run_script(str(self.status), home, PYTHON, ARCHIVE, PYXCORE,
-                                         self.missing_installer())
+                                         self.missing_installer(), CONSTRAINTS)
                 self.assertEqual((values["status"], values["step"]), ("failed", "arguments"))
         self.assertEqual(self.uv_calls(), [])
         self.assertEqual(sorted(path.name for path in self.root.iterdir()),
@@ -547,11 +601,11 @@ class ScriptTextTests(unittest.TestCase):
 
     def test_only_the_allowed_addresses_appear(self) -> None:
         # C1: Data360 is contacted only by py-xcore. Setup contacts only uv's
-        # installer site, uv's Python downloads, PyPI and the py-xcore zip;
-        # the last three are reached through uv and the given address.
+        # installer site, uv's Python downloads, PyPI, the zip and its version list;
+        # the last four are reached through uv and the given address.
         allowed = {
             "https://astral.sh/uv/install.sh",
-            ARCHIVE,
+            ARCHIVE, CONSTRAINTS,
             "https://github.com/tonyfujs/py-xcore",
             "https://idpms-qa.worldbank.org/disseminate/sdmx",
         }
@@ -567,6 +621,7 @@ class SettingsTests(unittest.TestCase):
         command = COMMAND_FILE.read_text(encoding="utf-8")
         settings = dict(re.findall(r'^\s*return local (\w+) "([^"]*)"$', command, re.MULTILINE))
         self.assertEqual(settings["pyxcore_archive"], ARCHIVE)
+        self.assertEqual(settings["pyxcore_constraints"], CONSTRAINTS)
         self.assertEqual(settings["private_python"], PYTHON)
         self.assertEqual(settings["home_default"], ".local/share/stdata360")
         self.assertEqual(settings["uv_installer"], "https://astral.sh/uv/install.sh")

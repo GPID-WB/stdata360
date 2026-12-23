@@ -24,14 +24,14 @@ finally:
 
 TESTED = {
     "tested_python": "3.13",
-    "tested_pyxcore_version": "0.7.0",
-    "tested_pyxcore_commit": "259d334fe409bf04cf3cab0674b1a3dd42be8ed4",
-    "tested_pyxcore_archive": "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip",
+    "tested_pyxcore_version": "0.9.0",
+    "tested_pyxcore_commit": "0c43e68c18578df5fde3b866a4aa9dc46110d86b",
+    "tested_pyxcore_archive": "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip",
 }
 COMMAND_FILE = PACKAGE_ROOT / "stdata360.ado"
 
 
-def assess(python_version: str = "3.13.13", pyxcore_version: str = "0.7.0",
+def assess(python_version: str = "3.13.13", pyxcore_version: str = "0.9.0",
            pyxcore_commit: str = "", pyxcore_url: str = TESTED["tested_pyxcore_archive"]):
     return handoff.assess_setup(
         python_version=python_version, pyxcore_version=pyxcore_version,
@@ -117,8 +117,8 @@ class TestedOrNotTests(unittest.TestCase):
 
     def test_empty_tested_values_match_nothing(self) -> None:
         result = handoff.assess_setup(
-            python_version="3.13.13", pyxcore_version="0.7.0", pyxcore_commit="",
-            pyxcore_url="", tested_python="3.13", tested_pyxcore_version="0.7.0",
+            python_version="3.13.13", pyxcore_version="0.9.0", pyxcore_commit="",
+            pyxcore_url="", tested_python="3.13", tested_pyxcore_version="0.9.0",
             tested_pyxcore_commit="", tested_pyxcore_archive="")
         self.assertEqual((result.failure, result.warning), ("", "source_unknown"))
 
@@ -127,8 +127,8 @@ class TestedOrNotTests(unittest.TestCase):
         self.assertEqual((result.failure, result.warning), ("", "source_differs"))
 
     def test_different_archive_passes_with_a_warning(self) -> None:
-        for url in ("https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.6.0.zip",
-                    "https://example.org/py-xcore-0.7.0.zip",
+        for url in ("https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip",
+                    "https://example.org/py-xcore-0.9.0.zip",
                     TESTED["tested_pyxcore_archive"] + "/"):
             with self.subTest(url=url):
                 result = assess(pyxcore_commit="", pyxcore_url=url)
@@ -142,7 +142,7 @@ class TestedOrNotTests(unittest.TestCase):
             self.assertNotIn(name, command)
 
     def test_other_library_version_is_a_failure(self) -> None:
-        for version in ("0.6.0", "0.7.1", "0.7", "1.0.0", ""):
+        for version in ("0.7.0", "0.9.1", "0.9", "1.0.0", ""):
             with self.subTest(version=version):
                 result = assess(pyxcore_version=version)
                 self.assertEqual(result.failure, "pyxcore_untested")
@@ -157,7 +157,7 @@ class VersionReaderTests(unittest.TestCase):
         with (
             patch.object(handoff, "import_module") as importer,
             patch.object(handoff, "distribution",
-                         return_value=self.distribution("0.7.0", direct_url)),
+                         return_value=self.distribution("0.9.0", direct_url)),
         ):
             result = handoff.read_pyxcore_install()
         importer.assert_called_once_with("py_xcore")
@@ -165,23 +165,23 @@ class VersionReaderTests(unittest.TestCase):
 
     def test_reads_version_and_recorded_commit(self) -> None:
         record = '{"url": "https://example.org/x", "vcs_info": {"vcs": "git", "commit_id": "abc123"}}'
-        self.assertEqual(self.read_with(record), ("0.7.0", "abc123", ""))
+        self.assertEqual(self.read_with(record), ("0.9.0", "abc123", ""))
 
     def test_reads_the_archive_address(self) -> None:
         url = TESTED["tested_pyxcore_archive"]
         record = '{"url": "%s", "archive_info": {}}' % url
-        self.assertEqual(self.read_with(record), ("0.7.0", "", url))
+        self.assertEqual(self.read_with(record), ("0.9.0", "", url))
 
     def test_address_without_archive_record_is_not_reported(self) -> None:
         # A folder or editable install records a file address, not an archive.
         record = '{"url": "file:///tmp/py-xcore", "dir_info": {"editable": true}}'
-        self.assertEqual(self.read_with(record), ("0.7.0", "", ""))
+        self.assertEqual(self.read_with(record), ("0.9.0", "", ""))
 
     def test_commit_and_address_are_empty_when_not_recorded(self) -> None:
         for record in (None, "", "not json", "[]", '{"url": "x"}', '{"vcs_info": {"commit_id": 5}}',
                        '{"url": 5, "archive_info": {}}', '{"archive_info": {}}'):
             with self.subTest(record=record):
-                self.assertEqual(self.read_with(record), ("0.7.0", "", ""))
+                self.assertEqual(self.read_with(record), ("0.9.0", "", ""))
 
     def test_library_that_cannot_be_imported_raises_import_error(self) -> None:
         with (
@@ -209,15 +209,15 @@ class VersionReaderTests(unittest.TestCase):
 
 class ReportSetupTests(unittest.TestCase):
     def test_tested_library_is_reported_to_stata(self) -> None:
-        values = report_with(lambda: ("0.7.0", "", TESTED["tested_pyxcore_archive"]))
+        values = report_with(lambda: ("0.9.0", "", TESTED["tested_pyxcore_archive"]))
         self.assertEqual(values["handoff_failure"], "")
-        self.assertEqual(values["pyxcore_version"], "0.7.0")
+        self.assertEqual(values["pyxcore_version"], "0.9.0")
         self.assertEqual(values["pyxcore_commit"], "")
         self.assertEqual(values["pyxcore_url"], TESTED["tested_pyxcore_archive"])
         self.assertEqual((values["handoff_warning"], values["handoff_note"]), ("", ""))
 
     def test_tested_commit_is_reported_to_stata(self) -> None:
-        values = report_with(lambda: ("0.7.0", TESTED["tested_pyxcore_commit"], ""))
+        values = report_with(lambda: ("0.9.0", TESTED["tested_pyxcore_commit"], ""))
         self.assertEqual(values["pyxcore_commit"], TESTED["tested_pyxcore_commit"])
         self.assertEqual((values["handoff_failure"], values["handoff_warning"]), ("", ""))
 
@@ -232,12 +232,12 @@ class ReportSetupTests(unittest.TestCase):
                           values["pyxcore_url"]), ("", "", ""))
 
     def test_other_version_is_reported_as_untested(self) -> None:
-        values = report_with(lambda: ("0.6.0", "abc", ""))
+        values = report_with(lambda: ("0.7.0", "abc", ""))
         self.assertEqual(values["handoff_failure"], "pyxcore_untested")
-        self.assertEqual(values["pyxcore_version"], "0.6.0")
+        self.assertEqual(values["pyxcore_version"], "0.7.0")
 
     def test_warning_and_note_reach_stata(self) -> None:
-        values = report_with(lambda: ("0.7.0", "", ""), python_version="3.12.4")
+        values = report_with(lambda: ("0.9.0", "", ""), python_version="3.12.4")
         self.assertEqual(values["handoff_failure"], "")
         self.assertEqual(values["handoff_warning"], "source_unknown")
         self.assertEqual(values["handoff_note"], "python_untested")
@@ -289,10 +289,10 @@ class PackageFileTests(unittest.TestCase):
         # net install skips .sh files, so the setup script is never listed (plan F8).
         self.assertNotIn("stdata360_setup.sh", manifest)
 
-    def test_version_is_0_2_0_in_all_four_places(self) -> None:
-        self.assertEqual(handoff.HANDOFF_VERSION, "0.2.0")
+    def test_version_is_0_3_0_in_all_four_places(self) -> None:
+        self.assertEqual(handoff.HANDOFF_VERSION, "0.3.0")
         command = COMMAND_FILE.read_text(encoding="utf-8")
-        self.assertRegex(command, r"^\*! version 0\.2\.0 ")
+        self.assertRegex(command, r"^\*! version 0\.3\.0 ")
 
     def test_own_return_codes_are_distinct_and_outside_stata_ranges(self) -> None:
         command = COMMAND_FILE.read_text(encoding="utf-8")
@@ -301,6 +301,7 @@ class PackageFileTests(unittest.TestCase):
             "python_unavailable", "python_unsupported", "handoff_unavailable",
             "pyxcore_missing", "pyxcore_untested", "download_failed", "transfer_failed",
             "setup_unavailable", "setup_failed", "python_other_started",
+            "request_refused", "no_data",
         ]))
         self.assertEqual(len(set(codes.values())), len(codes))
         # Existing codes keep their meaning; the setup codes follow them.
@@ -309,6 +310,7 @@ class PackageFileTests(unittest.TestCase):
             "handoff_unavailable": "8363", "pyxcore_missing": "8364",
             "pyxcore_untested": "8365", "download_failed": "8366", "transfer_failed": "8367",
             "setup_unavailable": "8368", "setup_failed": "8369", "python_other_started": "8370",
+            "request_refused": "8371", "no_data": "8372",
         })
 
     def test_command_changes_no_permanent_setting(self) -> None:
@@ -324,7 +326,7 @@ class PackageFileTests(unittest.TestCase):
         self.assertEqual(offending, [
             "python set exec `\"`private'\"'",
             'shell /bin/sh "`script\'" "`status\'" "`home\'" "`private_python\'" '
-            '"`pyxcore_archive\'" "`pyxcore_version\'" "`uv_installer\'"',
+            '"`pyxcore_archive\'" "`pyxcore_version\'" "`uv_installer\'" "`pyxcore_constraints\'"',
         ])
         # pip appears only in message text, which is shown and never run.
         for line in command_code_lines():
@@ -632,42 +634,93 @@ class DownloadTests(unittest.TestCase):
                                          {"key": "KEN.POP._T._T._T.PS.A", "start_period": "2015"})])
         self.assertEqual(client.closed, 1)
 
-    def test_library_errors_are_the_placeholder_rule(self) -> None:
-        from pysdmx.errors import PysdmxError
+    def test_request_and_service_failures(self) -> None:
+        from py_xcore import ServiceBadRequestError, ServiceError, UnknownCodeError
 
-        self.assertEqual(handoff.library_errors(), (PysdmxError, ValueError))
+        cases = [
+            (UnknownCodeError("check case", component="REF_AREA", codes=(code,)),
+             "request_refused", f"REF_AREA has no code {code} in dataset DF_WDI_POPULATION.")
+            for code in ("XXX", "ken")
+        ]
+        for status in (401, 403, 409, 503, None):
+            kind = ServiceBadRequestError if status in (401, 403, 409) else ServiceError
+            error = kind("answer", url="https://x.invalid", status_code=status)
+            detail = ("The service could not be reached." if status is None
+                      else f"The service answered with status {status}.")
+            cases.append((error, "download_failed", detail))
+        for error, failure, detail in cases:
+            with self.subTest(error=error, detail=detail):
+                client = StubClient(error=error)
+                with self.assertRaises(handoff.GetFailure) as failed:
+                    self.download(client)
+                result = failed.exception
+                self.assertEqual(result.failure, failure)
+                self.assertIn(detail, str(result))
+                self.assertEqual(result.lines[-1], f"  py-xcore said: {error}")
+                self.assertIs(result.__cause__, error)
+                self.assertEqual(client.closed, 1)
 
-    def test_library_error_from_get_data_is_a_failed_download(self) -> None:
-        from py_xcore import ServiceUnavailableError
-        from pysdmx.errors import PysdmxError
+    def assert_refused(self, status, path, message):
+        from py_xcore import QueryError, ServiceError
 
-        for error in (ServiceUnavailableError("Service unavailable", url="https://x.invalid",
-                                              server_message="down"),
-                      PysdmxError("Invalid", "bad request"), ValueError("bad key")):
-            with self.subTest(error=type(error).__name__):
+        error = (QueryError("invalid") if status is None else
+                 ServiceError("invalid", url=f"https://x.invalid/{path}/flow", status_code=status))
+        client = StubClient(error=error)
+        with self.assertRaises(handoff.GetFailure) as failed:
+            self.download(client)
+        self.assertEqual(failed.exception.failure, "request_refused")
+        self.assertEqual(failed.exception.lines[1:], [f"  {message}", f"  py-xcore said: {error}"])
+        self.assertEqual(client.closed, 1)
+
+    def test_query_names_all_options(self):
+        self.assert_refused(None, "", "py-xcore refused the request before sending it. "
+                            "Check agency(), dataflow(), key() and start().")
+
+    def test_structure_404(self):
+        self.assert_refused(404, "structure", "Data360 has no dataset DF_WDI_POPULATION in agency WB.DEC.")
+
+    def test_data_404(self):
+        self.assert_refused(404, "data", "The service found nothing for this request. Check key() and start().")
+
+    def test_structure_400(self):
+        self.assert_refused(400, "structure", "The service did not accept the request. Check agency() and dataflow().")
+
+    def test_structure_in_start_is_still_a_data_request(self):
+        self.assert_refused(400, "data/flow?c[TIME_PERIOD]=ge:2015/structure/",
+                            "The service did not accept the request. Check key() and start().")
+
+    def test_data_400(self):
+        self.assert_refused(400, "data", "The service did not accept the request. Check key() and start().")
+
+    def test_unreadable_and_unclassified_answers(self):
+        from py_xcore import PyXcoreError, ServiceError
+
+        unreadable = ServiceError("login page", url="https://x.invalid/data", status_code=200)
+        for error, explanation in [
+            (unreadable, ["  The service sent an answer that py-xcore could not read."]),
+            (PyXcoreError("other"), []),
+        ]:
+            with self.subTest(error=error):
                 client = StubClient(error=error)
                 with self.assertRaises(handoff.GetFailure) as failed:
                     self.download(client)
                 self.assertEqual(failed.exception.failure, "download_failed")
-                self.assertEqual(failed.exception.reason, "library_error")
-                self.assertIn(f"  {type(error).__name__}: {error}", failed.exception.lines)
-                self.assertIs(failed.exception.__cause__, error)
+                self.assertEqual(failed.exception.lines, [
+                    "stdata360: the download failed.", *explanation,
+                    "  Your request may be fine. Try again later.", f"  py-xcore said: {error}",
+                ])
                 self.assertEqual(client.closed, 1)
 
-    def test_library_error_while_creating_the_client_is_a_failed_download(self) -> None:
-        from pysdmx.errors import PysdmxError
+    def test_library_error_while_creating_the_client(self) -> None:
+        from py_xcore import PyXcoreError
 
-        for error in (PysdmxError("Unavailable", "no service"), ValueError("bad address")):
-            with self.subTest(error=type(error).__name__):
-                with (
-                    patch.object(handoff, "make_client", side_effect=error),
-                    self.assertRaises(handoff.GetFailure) as failed,
-                ):
-                    handoff.download(**REQUEST)
-                self.assertEqual(failed.exception.failure, "download_failed")
+        with (patch.object(handoff, "make_client", side_effect=PyXcoreError("down")),
+              self.assertRaises(handoff.GetFailure) as failed):
+            handoff.download(**REQUEST)
+        self.assertEqual(failed.exception.failure, "download_failed")
 
     def test_other_errors_are_not_caught(self) -> None:
-        for error in (KeyError("defect"), TypeError("defect"), RuntimeError("closed")):
+        for error in (ValueError("defect"), KeyError("defect"), TypeError("defect"), RuntimeError("closed")):
             with self.subTest(error=type(error).__name__):
                 client = StubClient(error=error)
                 with self.assertRaises(type(error)):
@@ -693,11 +746,20 @@ class GetTableTests(unittest.TestCase):
         self.assertEqual(client.closed, 1)
         self.assertEqual(FakeToolkit.printed, [])
 
-    def test_table_with_no_rows_makes_a_frame_with_columns_only(self) -> None:
-        values = get_with(StubClient(data=text_data(["CODE", "NOTE"], [])))
-        self.assertEqual((values["table_rows"], values["table_columns"]), ("0", "2"))
-        self.assertEqual(FakeFrame.stores, 0)
-        self.assertEqual(FakeFrame.frames["__000000"]["variables"], [["CODE", 1, []], ["NOTE", 1, []]])
+    def test_no_data_stops_before_copy_checks(self) -> None:
+        data = text_data(["invalid name"], [])
+        data.index.name = "would fail the row label check"
+        client = StubClient(data=data)
+        with patch.object(handoff, "read_table") as read:
+            values = get_with(client)
+        read.assert_not_called()
+        self.assertEqual(values["handoff_failure"], "no_data")
+        self.assertEqual(FakeFrame.frames, {})
+        self.assertEqual(client.closed, 1)
+        self.assertEqual(FakeToolkit.printed, [
+            "stdata360: Data360 has no data for this request.",
+            "  The request is valid. Try other years in start(), or another key().",
+        ])
 
     def test_failed_download_is_reported_with_the_library_error(self) -> None:
         from py_xcore import ServiceUnavailableError
@@ -709,7 +771,7 @@ class GetTableTests(unittest.TestCase):
         self.assertEqual(FakeFrame.frames, {})
         self.assertEqual(client.closed, 1)
         # Braces are shown as braces, not read as Stata display codes.
-        self.assertIn("  ServiceUnavailableError: Service unavailable: {c -(}down{c )-}",
+        self.assertIn("  py-xcore said: Service unavailable: {c -(}down{c )-}",
                       FakeToolkit.printed)
 
     def test_refused_table_is_refused_before_any_frame_exists(self) -> None:

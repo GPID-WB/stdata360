@@ -31,7 +31,7 @@ assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 // What the test expects, written here independently of the package files.
 local code_python_unsupported 8362
 local code_python_other_started 8370
-local expected_pyxcore "0.7.0"
+local expected_pyxcore "0.9.0"
 local private `"`pilot_home'/python/bin/python"'
 local switched "Using stdata360's private Python for this session"
 local message `"`pilot_work'/message.log"'

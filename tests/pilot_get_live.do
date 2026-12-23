@@ -2,8 +2,8 @@
 // table that standalone Python saved in the same hour (plan row V6).
 // Started by tests/run_pilot_checks.py --case get-live --live --reference
 // <reference folder>/reference.csv, after tests/data360_reference.py wrote that
-// reference with the same Python, in a folder of its own outside the run folder. Not meant to be run by hand. It makes one
-// request to the service, through py-xcore.
+// reference with the same Python, in a folder of its own outside the run folder. Not meant to be run by hand. It makes four
+// requests to the service, through py-xcore.
 version 16
 do `"`pilot_tests'/pilot_common.do"'
 assert "`pilot_scenario'" == "live"
@@ -11,8 +11,8 @@ assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 confirm file `"`pilot_reference'"'
 
 // What the test expects, written here independently of the package files.
-local expected_command "0.2.0"
-local expected_pyxcore "0.7.0"
+local expected_command "0.3.0"
+local expected_pyxcore "0.9.0"
 local expected_endpoint "https://idpms-qa.worldbank.org/disseminate/sdmx"
 local code_frame_exists 110
 local message `"`pilot_work'/message.log"'
@@ -129,14 +129,30 @@ frame pilot_reference_numbers {
 frame drop pilot_numbers
 frame drop pilot_reference_numbers
 
-// ---- 4. A second get into the same frame is refused without a request ----
+// ---- 4. Refused requests and a valid request with no data ----
+pilot_state downloaded
+local options agency(WB.DEC) frame(pilot_new)
+pilot_capture `"`message'"' stdata360 get, `options' dataflow(DF_WDI_POPULATION) key(XXX.POP._T._T._T.PS.A) start(2015)
+assert r(rc) == 8371
+pilot_assert_message `"`message'"' "REF_AREA has no code XXX in dataset DF_WDI_POPULATION."
+pilot_assert_state downloaded
+pilot_capture `"`message'"' stdata360 get, `options' dataflow(DF_DOES_NOT_EXIST) key(KEN.POP._T._T._T.PS.A) start(2015)
+assert r(rc) == 8371
+pilot_assert_message `"`message'"' "Data360 has no dataset DF_DOES_NOT_EXIST in agency WB.DEC."
+pilot_assert_state downloaded
+pilot_capture `"`message'"' stdata360 get, `options' dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2090)
+assert r(rc) == 8372
+pilot_assert_message `"`message'"' "Data360 has no data for this request."
+pilot_assert_state downloaded
+
+// ---- 5. A second get into the same frame is refused without a request ----
 python: _pilot_set_guards()
 pilot_capture `"`message'"' stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) frame(kenya)
 assert r(rc) == `code_frame_exists'
 pilot_assert_message `"`message'"' "frame kenya already exists"
 pilot_assert_no_client
 
-// ---- 5. Everything else is as it was ----
+// ---- 6. Everything else is as it was ----
 frame drop kenya
 pilot_assert_state before
 display as result "LIVE: frame kenya had `got_N' rows and `got_k' columns, equal to the reference made at `reference_time'"

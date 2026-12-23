@@ -2,7 +2,7 @@
 // Started by tests/run_pilot_checks.py --case setup-live --live. All three
 // sessions share one STDATA360_HOME (pilot_home) inside the run folder, and no
 // session chooses a Python: none types python set exec. Not meant to be run by
-// hand. The first session downloads uv's Python 3.13 and py-xcore 0.7.0 (and
+// hand. The first session downloads uv's Python 3.13 and py-xcore 0.9.0 (and
 // uv itself, if no usable uv is found); the second makes one request to the
 // Data360 test service, through py-xcore.
 //   setup  the real setup: ready, Python not started
@@ -17,8 +17,9 @@ assert inlist("`pilot_scenario'", "setup", "use", "again")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
-local expected_pyxcore "0.7.0"
-local archive "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip"
+local expected_pyxcore "0.9.0"
+local constraints "https://github.com/tonyfujs/py-xcore/releases/download/v0.9.0/constraints.txt"
+local archive "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip"
 local private `"`pilot_home'/python/bin/python"'
 local ready `"`pilot_home'/python/stdata360-ready"'
 local kenya agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015)
@@ -59,6 +60,7 @@ if "`pilot_scenario'" == "setup" {
     file open `fh' using `"`pilot_home'/python/pilot-marker"', write text replace
     file close `fh'
     confirm file `"`ready'"'
+    pilot_assert_message `"`ready'"' "pyxcore_constraints=`constraints'"
     mata: st_local("cache", strofreal(direxists(st_local("pilot_home") + "/cache")))
     assert `cache' == 0
     // Setup never starts Python and never changes Stata's Python setting.
