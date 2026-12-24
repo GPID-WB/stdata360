@@ -235,7 +235,7 @@ The setup script has two copies. `stdata360_setup.sh` is the reference copy: rea
 
 When you change the package, raise its version in all four places that hold it: the `*!` line of `stdata360.ado`, `HANDOFF_VERSION` in `stdata360_handoff.py`, the `*!` line of `stdata360.sthlp`, and the description in `stdata360.pkg`. A unit test checks that the four agree. `stdata360 check` compares the version numbers of the command and the separate Python file, so it cannot tell two copies with the same number apart.
 
-The live case `get-live` contacts the test service. It runs only with `--live`, and it needs a fresh reference: make one with the reference command in the next section, within the hour before, in its own new folder outside the repository. Do not put it in the run folder, which must be empty when the runner starts. Then pass it with `--reference`:
+The live case `get-live` contacts the test service. It runs only with `--live`, and it needs a fresh reference: make one with the reference command in the next section, adding `--pilot` before the file name so that it saves all four live queries, within the hour before, in its own new folder outside the repository. Do not put it in the run folder, which must be empty when the runner starts. Then pass it with `--reference`:
 
 ``` sh
 .venv/bin/python -B tests/run_pilot_checks.py --case get-live --live --reference "/path/to/reference-folder/reference.csv" --stata "/Applications/StataNow/StataMP.app/Contents/MacOS/stata-mp" --python .venv/bin/python --run-dir "/path/to/new-run-folder"

@@ -302,6 +302,11 @@ class PackageFileTests(unittest.TestCase):
         self.assertEqual(handoff.HANDOFF_VERSION, "0.5.0")
         command = COMMAND_FILE.read_text(encoding="utf-8")
         self.assertRegex(command, r"^\*! version 0\.5\.0 ")
+        self.assertIn('return local version "0.5.0"', command)
+        help_text = (PACKAGE_ROOT / "stdata360.sthlp").read_text(encoding="utf-8")
+        self.assertIn("*! version 0.5.0 ", help_text)
+        manifest = (PACKAGE_ROOT / "stdata360.pkg").read_text(encoding="utf-8")
+        self.assertIn("Pilot version 0.5.0.", manifest)
 
     def test_own_return_codes_are_distinct_and_outside_stata_ranges(self) -> None:
         command = COMMAND_FILE.read_text(encoding="utf-8")

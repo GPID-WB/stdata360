@@ -21,7 +21,7 @@ program define pilot_resume
     stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) ///
         key(KEN.POP._T._T._T.PS.A) start(2015) frame(retried)
     assert r(N) == 3 & r(k) == 4
-    frame retried: assert REF_AREA == "KEN" & OBS_VALUE == word("1001 1002.5 1003", _n)
+    frame retried: assert REF_AREA == "KEN" & OBS_VALUE == real(word("1001 1002.5 1003", _n))
     frame drop retried
     pilot_assert_state before
     pilot_assert_mata_empty

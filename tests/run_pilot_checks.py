@@ -372,9 +372,12 @@ def check_calls(folder: Path) -> str:
         scenario = call["scenario"]
         mode = "check" if scenario in ("check", "unknown", "commit", "archive",
                                       "tested_commit", "untested") else "get"
-        count = int(mode == "get" and scenario != "get_untested")
+        count = int(mode == "get" and scenario not in ("get_untested", "bad_filters"))
         if call["network"] or call["real"] or call["mode"] != mode:
             return f"Unexpected call: {call}"
+        for _, options in call["requests"]:
+            if (options["key"] is None) == (options["filters"] is None):
+                return f"Expected exactly one of key or filters: {call}"
         if scenario == "interrupt":
             if not call.get("interrupted"):
                 return "The stand-in did not receive the interrupt"
@@ -732,7 +735,7 @@ def guidance_case(ctx: Context) -> list[Outcome]:
     return run_sessions(ctx, "guidance", older + [
         *[Session(scenario, "pilot_boundary.do", scenario, private="child")
           for scenario in ("bad_text", "unsafe_path", "too_many", "wrong_width",
-                           "numeric", "wrong_name", "log_text")],
+                           "numeric", "wrong_name", "wrong_float", "wrong_year", "log_text")],
         Session("no-python", "pilot_guidance.do", "no_python", python="none"),
         Session("unsupported-python", "pilot_guidance.do", "unsupported_python",
                 python="unsupported"),
@@ -817,7 +820,9 @@ def sessions_case(ctx: Context) -> list[Outcome]:
     fake_home = ctx.run_dir / "sessions" / "default-home" / "fake home"
     return run_sessions(ctx, "sessions", [
         *[Session(scenario, "pilot_boundary.do", scenario, private="child")
-          for scenario in ("unknown_key", "repeated_key", "ok_failure", "error_empty")],
+          for scenario in ("unknown_key", "repeated_key", "ok_failure", "error_empty",
+                           "bad_type", "bad_width", "bad_measure", "numeric_measure",
+                           "repeated_measure", "unordered_measures")],
         Session("break", "pilot_break.do", "interrupt", private="child"),
         Session("private-used", "pilot_sessions.do", "private_used", python="unsupported",
                 private="child"),
@@ -944,12 +949,12 @@ def setup_live_case(ctx: Context) -> list[Outcome]:
 
 @case("get-live", live=True)
 def get_live_case(ctx: Context) -> list[Outcome]:
-    """Check Kenya against a recent reference, then two mistakes and a valid empty request.
+    """Check Kenya and rice against recent references, refusals and an empty request.
 
     Make the reference first with the tested Python, in a new folder of its
     own outside the repository and outside the run folder (the run folder must
     be new or empty):
-    ``<tested python> tests/data360_reference.py <reference folder>/reference.csv``
+    ``<tested python> tests/data360_reference.py --pilot <reference folder>/reference.csv``
     """
     if not ctx.reference:
         say("[get-live] FAILURE: a live run needs --reference <reference folder>/reference.csv, "

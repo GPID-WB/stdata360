@@ -21,7 +21,7 @@ local code_python_unsupported 8362
 local code_handoff_unavailable 8363
 local code_pyxcore_missing 8364
 local code_pyxcore_untested 8365
-local expected_command "0.4.0"
+local expected_command "0.5.0"
 local range "Python 3.11 to 3.14"
 local tested "3.13 is the tested version"
 local constraints "https://github.com/tonyfujs/py-xcore/releases/download/v0.9.0/constraints.txt"

@@ -30,8 +30,8 @@ frame kenya {
     unab names : _all
     assert "`names'" == "REF_AREA TIME_PERIOD OBS_VALUE OBS_STATUS"
     assert _N == 3 & c(k) == 4
-    assert REF_AREA == "KEN" & TIME_PERIOD == string(2014 + _n)
-    assert OBS_VALUE == word("1001 1002.5 1003", _n)
+    assert REF_AREA == "KEN" & TIME_PERIOD == 2014 + _n
+    assert OBS_VALUE == real(word("1001 1002.5 1003", _n))
     assert OBS_STATUS == word("A E A", _n)
     assert c(filename) == "" & c(changed) == 1
 }

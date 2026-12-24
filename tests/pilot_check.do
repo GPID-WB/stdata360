@@ -11,7 +11,7 @@ assert inlist("`pilot_scenario'", "tested", "python_first", "source_warning")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
-local expected_command "0.4.0"
+local expected_command "0.5.0"
 local expected_pyxcore "0.9.0"
 local expected_commit "0c43e68c18578df5fde3b866a4aa9dc46110d86b"
 local expected_url "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip"

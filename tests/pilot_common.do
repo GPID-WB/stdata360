@@ -5,7 +5,7 @@ version 16
 
 foreach name in pilot_fail pilot_pass pilot_assert_installed pilot_state ///
     pilot_assert_state pilot_capture pilot_assert_message pilot_child ///
-    pilot_assert_mata_empty pilot_installed_programs {
+    pilot_assert_mata_empty pilot_installed_programs pilot_numbers {
     capture program drop `name'
 }
 
@@ -177,4 +177,24 @@ program define pilot_assert_mata_empty
     scalar `text' = subinstr(fileread(`"`listing'"'), char(13), "", .)
     assert strpos(`text', "name and extent") > 0
     assert strpos(`text', "-----" + char(10) + "-----") > 0
+end
+
+// Stata reads its own numeric cells. Keep every bit and distinguish . from
+// an ordinary value and from extended missing values (.a through .z).
+program define pilot_numbers
+    version 16
+    args frame
+    tempname out
+    file open `out' using "numbers.bin", write binary replace
+    frame `frame' {
+        foreach var of varlist _all {
+            capture confirm numeric variable `var'
+            if _rc continue
+            if "`:type `var''" == "double" assert "`:format `var''" == "%16.0g"
+            forvalues i = 1/`=_N' {
+                file write `out' %8z (`var'[`i']) %1b (`var'[`i']==.)
+            }
+        }
+    }
+    file close `out'
 end
