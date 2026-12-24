@@ -3,10 +3,9 @@
 // session per scenario. The runner sets the pilot_* locals, the throwaway
 // install folder, the session's Python and STDATA360_HOME (pilot_home), always
 // inside the run folder. Not meant to be run by hand. No scenario downloads.
-//   main            ready, then "already set up"; then check switches to the
-//                   private Python; then setup refuses (8370) and changes nothing
-//   python_started  Python already started with another Python: ready, restart
-//                   note; check then gives 8370
+//   main            setup twice, check, then start the private Python in Stata
+//                   and verify that setup refuses to rebuild it (8370)
+//   python_started  setup and check work while another Python is running
 //   uv_unavailable  no uv and the installer cannot be downloaded: 8369 and the
 //                   one-line command
 //   verify_fails    py-xcore does not load after the install: 8369 with the step
@@ -52,7 +51,7 @@ if strpos(`"`env_home'"', `"`env_user'/.local/share"') == 1 pilot_fail stdata360
 
 // ---- Install into the empty throwaway folder; setup runs from this copy ----
 net install stdata360, from(`"`pilot_source'"')
-pilot_assert_installed, plus(`"`pilot_plus'"') nopython
+pilot_assert_installed, plus(`"`pilot_plus'"')
 // net install copies no .sh file: the ado-file writes the script itself (F8).
 local scripts : dir `"`pilot_plus'/s"' files "*.sh"
 assert `"`scripts'"' == ""
@@ -110,10 +109,9 @@ if "`pilot_scenario'" == "messages" {
     }
     pilot_capture `"`message'"' stdata360_guidance pyxcore_untested "3.13.13" ///
         `"`private'"' 1 "0.7.0"
-    pilot_assert_message `"`message'"' "Found:   py-xcore 0.7.0 in Python 3.13.13 at `private'"
-    pilot_assert_message `"`message'"' "1. Restart Stata, then type:"
-    pilot_assert_message `"`message'"' "It builds stdata360's private Python again, with py-xcore `expected_pyxcore'."
-    pilot_assert_message `"`message'"' "Setup cannot do this while Stata uses that Python, so restart first."
+    pilot_assert_message `"`message'"' "Type stdata360 setup to rebuild the private Python."
+    pilot_assert_message `"`message'"' "If Stata is running that Python, restart Stata before setup."
+    pilot_assert_message `"`message'"' "2. Type stdata360 check."
     tempname text
     scalar `text' = fileread(`"`message'"')
     assert strpos(`text', "uv pip install") == 0
@@ -241,9 +239,7 @@ if "`pilot_scenario'" == "guards" {
     pilot_capture `"`message'"' stdata360 setup
     assert r(rc) == 0
     assert "`r(status)'" == "ready"
-    // Python started in this session (it set the settings above), so setup
-    // asks for a restart.
-    assert r(restart_needed) == 1
+    assert "`r(restart_needed)'" == ""
     confirm file `"`ready'"'
     foreach folder in setup.lock cache {
         mata: st_local("exists", strofreal(direxists(st_local("pilot_home") + "/`folder'")))
@@ -302,20 +298,20 @@ if "`pilot_scenario'" == "python_started" {
     pilot_capture `"`message'"' stdata360 setup
     assert r(rc) == 0
     assert "`r(status)'" == "ready"
-    assert r(restart_needed) == 1
+    assert "`r(restart_needed)'" == ""
     pilot_assert_state before
-    pilot_assert_message `"`message'"' "Next: restart Stata, then type stdata360 check The restart is required: Python has already started in this Stata session."
+    pilot_assert_message `"`message'"' "Next, type stdata360 check."
     confirm file `"`ready'"'
     // The Python in use is still the tested one: setup never switches.
     quietly python query
     assert `"`r(execpath)'"' == `"`pilot_tested_python'"'
-    // check cannot switch now, so it stops with 8370 and says to restart.
     pilot_capture `"`message'"' stdata360 check
-    assert r(rc) == `code_python_other_started'
-    pilot_assert_message `"`message'"' "Python has already started in this Stata session"
-    pilot_assert_message `"`message'"' `"Needed: stdata360's private Python at `private'"'
-    pilot_assert_message `"`message'"' "Restart Stata, then type: stdata360 check"
-    pilot_assert_message `"`message'"' "Nothing was changed."
+    assert r(rc) == 0
+    assert `"`r(python_exec)'"' == `"`private'"'
+    pilot_assert_state before
+    quietly python query
+    assert r(initialized) == 1
+    assert `"`r(execpath)'"' == `"`pilot_tested_python'"'
     pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
     exit
 }
@@ -339,7 +335,7 @@ assert "`got_pyxcore_version'" == "`expected_pyxcore'"
 assert substr("`got_python_version'", 1, 5) == "3.13."
 assert `"`got_log'"' == `"`log'"'
 assert strpos(`"`got_uv'"', "/bin/uv") > 0
-assert `got_restart_needed' == 0
+assert "`got_restart_needed'" == ""
 pilot_assert_state before
 quietly python query
 assert r(initialized) == 0
@@ -353,11 +349,11 @@ pilot_assert_message `"`message'"' "Stata waits until it is done."
 pilot_assert_message `"`message'"' "the private Python is ready"
 pilot_assert_message `"`message'"' `"at `private'"'
 pilot_assert_message `"`message'"' "py-xcore `expected_pyxcore'"
-pilot_assert_message `"`message'"' "Next: restart Stata, then type stdata360 check"
-// The restart is advised, not required, when Python had not started.
+pilot_assert_message `"`message'"' "Next, type stdata360 check."
+// Setup needs no restart.
 tempname text
 scalar `text' = fileread(`"`message'"')
-assert strpos(`text', "The restart is required") == 0
+assert strpos(lower(`text'), "restart") == 0
 // The stand-in uv received the planned calls (the script ran from the
 // installed copy, with every argument intact).
 pilot_assert_message `"`pilot_uv_calls'"' `"uv venv --no-config --managed-python --python `uv_request' `pilot_home'/python"'
@@ -378,7 +374,7 @@ confirm file `"`pilot_home'/python/pilot-marker"'
 scalar `text' = fileread(`"`pilot_uv_calls'"')
 local venv_call "uv venv --no-config"
 assert (strlen(`text') - strlen(subinstr(`text', "`venv_call'", "", .))) / strlen("`venv_call'") == 1
-assert r(restart_needed) == 0
+assert "`r(restart_needed)'" == ""
 quietly checksum `"`ready'"'
 assert r(checksum) == `ready_sum'
 pilot_assert_message `"`message'"' "already set up. Nothing was changed."
@@ -391,17 +387,19 @@ assert r(rc) == 198
 pilot_capture `"`message'"' stdata360 setup, force
 assert r(rc) == 198
 
-// 4. check now switches to the private Python, for this session only.
+// 4. check uses the private Python while leaving Stata alone.
 pilot_capture `"`message'"' stdata360 check
 assert r(rc) == 0
 assert `"`r(python_exec)'"' == `"`private'"'
 assert "`r(pyxcore_version)'" == "`expected_pyxcore'"
 assert `"`r(pyxcore_url)'"' == `"`archive'"'
-pilot_assert_message `"`message'"' `"Using stdata360's private Python for this session: `private'"'
+pilot_assert_message `"`message'"' `"at `private'"'
 quietly python query
-assert r(initialized) == 1
-assert `"`r(execpath)'"' == `"`private'"'
+assert r(initialized) == 0
+assert `"`r(execpath)'"' == `"`pilot_tested_python'"'
 
+// Start it explicitly, only in this session, to exercise setup's safety check.
+python set exec `"`private'"'
 // 5. Setup never rebuilds the Python that Stata is using (C10): 8370, and
 // the folder's contents and times are unchanged.
 python:

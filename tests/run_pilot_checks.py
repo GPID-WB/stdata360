@@ -22,8 +22,8 @@ Example:
         --stata <stata program> --python <tested python> \
         --run-dir <new empty folder outside the repository>
 
-Cases: install, check, guidance, get-offline, regression, setup-offline and
-switch run offline; get-live and setup-live need --live (setup-live downloads
+Cases: install, check, guidance, get-offline, regression, setup-offline,
+sessions and hosted run offline; get-live and setup-live need --live (setup-live downloads
 uv's Python and py-xcore, about 270 MB, into the run folder).
 
 To add a case, write a function that takes a ``Context`` and returns a list of
@@ -208,6 +208,28 @@ def run_stata(ctx: Context, folder: Path, do_name: str, *, empty_path: bool = Fa
     return log.read_text(encoding="utf-8", errors="replace")
 
 
+def run_hosted(ctx: Context, folder: Path, home: Path) -> str:
+    """Start Stata inside Python before poisoning the separate program's environment."""
+    utilities = next(parent / "utilities" for parent in Path(ctx.stata).parents
+                     if (parent / "utilities/pystata").is_dir())
+    code = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from pystata import config
+config.init(sys.argv[2], splash=False)
+from pystata import stata
+os.environ["PYTHONHOME"] = os.environ["PYTHONPATH"] = "/nonexistent"
+stata.run("do session.do")
+"""
+    log = folder / "session.log"
+    edition = Path(ctx.stata).name.split("-")[-1]
+    with log.open("w", encoding="utf-8") as stream:
+        subprocess.run([ctx.python, "-B", "-c", code, str(utilities), edition],
+                       cwd=folder, env=session_environment(home), timeout=SESSION_TIMEOUT,
+                       stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
+    return log.read_text(encoding="utf-8", errors="replace")
+
+
 def session_python(ctx: Context, session: Session, home: Path) -> str | None:
     """Return the interpreter path a session selects, or None for ``none`` and ``default``."""
     paths = {"tested": ctx.python, "bare": ctx.bare_python,
@@ -254,6 +276,41 @@ def build_private_python(ctx: Context, home: Path, *, ready: bool) -> Path:
             "pyxcore_url=https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip\n"
             f"pyxcore_constraints={CONSTRAINTS}\n", encoding="utf-8")
     return private
+
+
+def install_child(ctx: Context, private: Path, folder: Path) -> None:
+    """Intercept only this throwaway interpreter, preserving the launch flags."""
+    program = private / "bin/python"
+    program.unlink()
+    program.write_text(
+        "#!/bin/sh\n"
+        'test "$1 $2 $3 $4 $5" = "-E -P -B -X utf8" || exit 2\n'
+        'shift 5\n'
+        f'exec {shlex.quote(ctx.python)} -E -P -B -X utf8 '
+        f'{shlex.quote(str(TESTS / "pilot_child.py"))} "$@"\n', encoding="utf-8")
+    program.chmod(0o755)
+    for name in ("expected.txt", "calls.jsonl"):
+        (folder / name).touch(exist_ok=False)
+
+
+def check_calls(folder: Path) -> str:
+    """Require one fresh record for every expected launch, including errors."""
+    expected = (folder / "expected.txt").read_text().splitlines()
+    calls = [json.loads(line) for line in (folder / "calls.jsonl").read_text().splitlines()]
+    if [call.get("scenario") for call in calls] != expected or (folder / "next.txt").exists():
+        return f"Expected {expected}, recorded {[c.get('scenario') for c in calls]}"
+    for call in calls:
+        scenario = call["scenario"]
+        mode = "check" if scenario in ("check", "unknown", "commit", "archive",
+                                      "tested_commit", "untested") else "get"
+        count = int(mode == "get" and scenario != "get_untested")
+        if call["network"] or call["real"] or call["mode"] != mode:
+            return f"Unexpected call: {call}"
+        if not call.get("complete") and scenario not in ("value_error", "key_error"):
+            return f"Child failed: {call}"
+        if (len(call["factory"]), len(call["requests"]), call["closed"]) != (count,) * 3:
+            return f"Unexpected client, request or close count: {call}"
+    return ""
 
 
 def write_standin_uv(ctx: Context, folder: Path) -> Path:
@@ -359,7 +416,9 @@ def run_session(ctx: Context, case_name: str, session: Session) -> Outcome:
         check_home(home, ctx.run_dir)
         if session.private and not (home / "python").exists():
             private = build_private_python(ctx, home,
-                                           ready=session.private in ("ready", "ready-no-exec"))
+                                           ready=session.private not in ("unready", "deferred"))
+            if session.private in ("child", "deferred"):
+                install_child(ctx, private, folder)
             if session.private == "ready-no-exec":
                 (private / "bin" / "python").unlink()
         wrapper = write_wrapper(ctx, session, folder, home)
@@ -367,8 +426,11 @@ def run_session(ctx: Context, case_name: str, session: Session) -> Outcome:
         say(f"[{name}] FAILURE: {error}")
         return Outcome(name, False, str(error))
     started = time.monotonic()
-    log = run_stata(ctx, folder, wrapper.name, empty_path=session.python == "none",
-                    home=home, extra=session.environment)
+    if case_name == "hosted":
+        log = run_hosted(ctx, folder, home)
+    else:
+        log = run_stata(ctx, folder, wrapper.name, empty_path=session.python == "none",
+                        home=home, extra=session.environment)
     seconds = time.monotonic() - started
     marker = folder / "marker.txt"
     expected_marker = f"PASS {ctx.token} {session.scenario}"
@@ -383,6 +445,10 @@ def run_session(ctx: Context, case_name: str, session: Session) -> Outcome:
     else:
         passed = verdict == "PASS"
         detail = f"reported as {verdict}"
+    if session.private in ("child", "deferred"):
+        problem = check_calls(folder)
+        if problem:
+            passed, detail = False, problem
     say(f"[{name}] {detail} -> {'ok' if passed else 'NOT ok'} ({seconds:.0f} s)")
     say(f"    log: {folder / 'session.log'}")
     say(log_tail(log, 6 if passed else 30))
@@ -477,7 +543,7 @@ def python_packages(python: str | None) -> dict[str, str]:
         "print(json.dumps(found))",
     ])
     try:
-        result = subprocess.run([python, "-I", "-c", code, *DEPENDENCIES], capture_output=True,
+        result = subprocess.run([python, "-B", "-I", "-c", code, *DEPENDENCIES], capture_output=True,
                                 text=True, timeout=60, check=False, stdin=subprocess.DEVNULL)
         if result.returncode != 0:
             return {"error": result.stderr.strip()[-300:]}
@@ -559,16 +625,25 @@ def install_case(ctx: Context) -> list[Outcome]:
 @case("check")
 def check_case(ctx: Context) -> list[Outcome]:
     """``stdata360 check`` in the tested environment."""
-    return run_sessions(ctx, "check", [
-        Session("tested", "pilot_check.do", "tested"),
-        Session("python-first", "pilot_check.do", "python_first"),
-        Session("source-warning", "pilot_check.do", "source_warning"),
+    proof = subprocess.run([ctx.python, "-B", str(TESTS / "pilot_child.py"), "--prove-guard"],
+                           cwd=ctx.run_dir, capture_output=True, text=True, timeout=60)
+    guard = Outcome("check/guard", proof.returncode == 0, (proof.stdout or proof.stderr).strip())
+    return [guard] + run_sessions(ctx, "check", [
+        Session("tested", "pilot_check.do", "tested", private="child"),
+        Session("python-first", "pilot_check.do", "python_first", private="child"),
+        Session("source-warning", "pilot_check.do", "source_warning", private="child"),
     ])
 
 
 @case("guidance")
 def guidance_case(ctx: Context) -> list[Outcome]:
     """Each setup problem, in its own fresh session."""
+    old = ctx.run_dir / "handoff-0.3.0.py"
+    previous = subprocess.run(["git", "--no-lazy-fetch", "show", "96e6711:stdata360_handoff.py"],
+                              cwd=REPOSITORY, capture_output=True)
+    if previous.returncode or b'HANDOFF_VERSION = "0.3.0"' not in previous.stdout:
+        return [Outcome("guidance/old-handoff", False, "Need local history at 96e6711")]
+    old.write_bytes(previous.stdout)
     return run_sessions(ctx, "guidance", [
         Session("no-python", "pilot_guidance.do", "no_python", python="none"),
         Session("unsupported-python", "pilot_guidance.do", "unsupported_python",
@@ -576,9 +651,10 @@ def guidance_case(ctx: Context) -> list[Outcome]:
         Session("unsupported-python-started", "pilot_guidance.do",
                 "unsupported_python_started", python="unsupported"),
         Session("pyxcore-missing", "pilot_guidance.do", "pyxcore_missing", python="bare"),
-        Session("pyxcore-untested", "pilot_guidance.do", "pyxcore_untested"),
-        Session("handoff-mismatch", "pilot_guidance.do", "handoff_mismatch"),
-        Session("handoff-missing", "pilot_guidance.do", "handoff_missing"),
+        Session("pyxcore-untested", "pilot_guidance.do", "pyxcore_untested", private="child"),
+        Session("handoff-mismatch", "pilot_guidance.do", "handoff_mismatch", private="child",
+                values={"old": str(old)}),
+        Session("handoff-missing", "pilot_guidance.do", "handoff_missing", private="child"),
     ])
 
 
@@ -586,9 +662,9 @@ def guidance_case(ctx: Context) -> list[Outcome]:
 def get_offline_case(ctx: Context) -> list[Outcome]:
     """``stdata360 get`` with a stand-in client: no network in any session."""
     return run_sessions(ctx, "get-offline", [
-        Session("main", "pilot_get_offline.do", "main"),
-        Session("errors", "pilot_get_offline.do", "errors"),
-        Session("compare", "pilot_get_offline.do", "compare"),
+        Session("main", "pilot_get_offline.do", "main", private="child"),
+        Session("errors", "pilot_get_offline.do", "errors", private="child"),
+        Session("compare", "pilot_get_offline.do", "compare", private="child"),
     ])
 
 
@@ -634,39 +710,43 @@ def setup_offline_case(ctx: Context) -> list[Outcome]:
     ])
 
 
-@case("switch")
-def switch_case(ctx: Context) -> list[Outcome]:
-    """The automatic switch to a complete private Python, and when it must not happen."""
-    fake_home = ctx.run_dir / "switch" / "default-home" / "fake home"
-    try:
-        source_no_network = offline_source(ctx, ctx.run_dir / "switch")
-    except (OSError, ValueError) as error:
-        say(f"[switch] FAILURE: the install source cannot be read: {error}")
-        return [Outcome("switch/source", False, f"install source cannot be read: {error}")]
-    return run_sessions(ctx, "switch", [
-        Session("private-used", "pilot_switch.do", "private_used", python="unsupported",
-                private="ready"),
-        Session("private-used-spaces", "pilot_switch.do", "private_used", python="unsupported",
-                private="ready", home="private used spaces/home with spaces"),
+@case("sessions")
+def sessions_case(ctx: Context) -> list[Outcome]:
+    """Private and manual choices leave Stata's own Python alone."""
+    fake_home = ctx.run_dir / "sessions" / "default-home" / "fake home"
+    return run_sessions(ctx, "sessions", [
+        Session("private-used", "pilot_sessions.do", "private_used", python="unsupported",
+                private="child"),
+        Session("private-used-spaces", "pilot_sessions.do", "private_used", python="unsupported",
+                private="child", home="private used spaces/home with spaces"),
         # STDATA360_HOME empty: the default folder under HOME, which ends in "/".
-        Session("default-home", "pilot_switch.do", "default_home", python="unsupported",
-                private="ready", home="default-home/fake home/.local/share/stdata360",
+        Session("default-home", "pilot_sessions.do", "default_home", python="unsupported",
+                private="child", home="default-home/fake home/.local/share/stdata360",
                 environment={"STDATA360_HOME": "", "HOME": f"{fake_home}/"}),
-        Session("no-exec", "pilot_switch.do", "no_exec", python="unsupported",
+        Session("no-exec", "pilot_sessions.do", "no_exec", python="unsupported",
                 private="ready-no-exec"),
-        Session("other-started", "pilot_switch.do", "other_started", python="unsupported",
-                private="ready"),
-        Session("no-private", "pilot_switch.do", "no_private", python="unsupported"),
-        Session("half-built", "pilot_switch.do", "half_built", python="unsupported",
+        Session("other-started", "pilot_sessions.do", "other_started", python="unsupported",
+                private="child"),
+        Session("no-private", "pilot_sessions.do", "no_private", python="unsupported"),
+        Session("half-built", "pilot_sessions.do", "half_built", python="unsupported",
                 private="unready"),
-        Session("already-private", "pilot_switch.do", "already_private", python="private",
+        Session("already-private", "pilot_sessions.do", "already_private", python="private",
                 private="ready"),
-        Session("no-python", "pilot_switch.do", "no_python", python="none", private="ready"),
-        Session("nothing-permanent", "pilot_switch.do", "nothing_permanent", python="default"),
-        # get switches through its quiet check and must still say so. A proxy
-        # that refuses connections makes the download fail without the network.
-        Session("get-switch", "pilot_switch.do", "get_switch", python="unsupported",
-                private="ready", source=source_no_network, environment=NO_NETWORK),
+        Session("no-python", "pilot_sessions.do", "no_python", python="none", private="child"),
+        Session("nothing-permanent", "pilot_sessions.do", "nothing_permanent", python="default"),
+        Session("failed-get", "pilot_sessions.do", "failed_get", python="unsupported",
+                private="child"),
+        Session("manual", "pilot_sessions.do", "manual"),
+        Session("tilde", "pilot_sessions.do", "tilde", private="child",
+                environment={"HOME": str(ctx.run_dir / "sessions" / "tilde")}),
+    ])
+
+
+@case("hosted")
+def hosted_case(ctx: Context) -> list[Outcome]:
+    """Run inside pystata without issuing python set exec."""
+    return run_sessions(ctx, "hosted", [
+        Session("pystata", "pilot_hosted.do", "hosted", python="default", private="child"),
     ])
 
 
@@ -772,17 +852,14 @@ def get_live_case(ctx: Context) -> list[Outcome]:
             "made in the same hour in a folder outside the run folder.")
         return [Outcome("get-live", False, "needs --reference")]
     return run_sessions(ctx, "get-live", [
-        Session("kenya", "pilot_get_live.do", "live", values={"reference": ctx.reference}),
+        Session("kenya", "pilot_get_live.do", "live", private="deferred",
+                values={"reference": ctx.reference}),
     ])
 
 
 @case("regression")
 def regression_case(ctx: Context) -> list[Outcome]:
-    """The earlier verification checks, which must start in the repository root.
-
-    Stata writes its batch log into the working folder, so the log is moved
-    into the run folder as soon as Stata ends, whatever the result.
-    """
+    """Keep the batch log in the run folder. The do-file changes to the repository."""
     folder = ctx.run_dir / "regression"
     folder.mkdir()
     outcomes: list[Outcome] = []
@@ -801,22 +878,8 @@ def regression_case(ctx: Context) -> list[Outcome]:
         f"file write `out' \"PASS {ctx.token} regression\" _n",
         "file close `out'",
     ]) + "\n", encoding="utf-8")
-    stray_log = REPOSITORY / f"{stem}.log"
     moved_log = folder / f"{stem}.log"
-    try:
-        subprocess.run(
-            # Quoted, so that a run folder with spaces reaches Stata as one path.
-            [ctx.stata, "-b", "do", f'"{wrapper}"'], cwd=REPOSITORY,
-            env=session_environment(folder / "home"), timeout=SESSION_TIMEOUT,
-            check=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    except (subprocess.TimeoutExpired, OSError):
-        pass
-    finally:
-        if stray_log.is_file():
-            shutil.move(str(stray_log), str(moved_log))
-    log = moved_log.read_text(encoding="utf-8", errors="replace") if moved_log.is_file() else ""
+    log = run_stata(ctx, folder, wrapper.name)
     expected_marker = f"PASS {ctx.token} regression"
     passed = marker.is_file() and marker.read_text(encoding="utf-8").strip() == expected_marker
     say(f"[regression/stata-offline] reported as {'PASS' if passed else 'FAILURE'}")
@@ -828,7 +891,7 @@ def regression_case(ctx: Context) -> list[Outcome]:
     unit_log = folder / "unittest.log"
     with unit_log.open("w", encoding="utf-8") as stream:
         result = subprocess.run(
-            [ctx.python, "-m", "unittest", "discover", "-s", "tests", "-v"], cwd=REPOSITORY,
+            [ctx.python, "-B", "-m", "unittest", "discover", "-s", "tests", "-v"], cwd=REPOSITORY,
             env=session_environment(folder / "home"), timeout=SESSION_TIMEOUT,
             check=False, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
         )

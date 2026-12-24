@@ -1,6 +1,6 @@
 """Stand-ins and helpers for the pilot checks of ``stdata360 get``.
 
-Loaded inside Stata's Python by tests/pilot_get_offline.do and
+Loaded by pilot_child.py and inside Stata's Python by tests/pilot_get_offline.do and
 tests/pilot_get_live.do, with the tests folder put on Python's search path for
 the import only. The package itself never uses this file.
 
@@ -15,7 +15,6 @@ the import only. The package itself never uses this file.
 from __future__ import annotations
 
 import json
-import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,8 +47,7 @@ TABLES: dict[str, tuple[list[str], list[list[str | None]]]] = {
     "nul_cell": (["CODE", "NOTE"], [["a", "x"], ["b", "KEN\x00extra"]]),
     "reserved_name": (["CODE", "_all"], [["a", "b"]]),
 }
-TABLES["halfway"] = TABLES["text"]
-TABLES["incomplete"] = TABLES["text"]
+TABLES["categories"] = (["class", "_se", "NULL"], [["b", "02", "x"], ["a", "01", "y"]])
 TABLES["row_labels"] = TABLES["text"]
 TABLES["macro_text"] = TABLES["text"]
 
@@ -100,6 +98,8 @@ def scenario_data(scenario: str) -> Any:
         return pd.DataFrame({"CODE": pd.array(["a", "b"], dtype="string[pyarrow]"),
                              "OBS_VALUE": [1.5, 2.0]})
     data = text_data(*TABLES[scenario])
+    if scenario == "categories":
+        data = data.astype("category")
     if scenario == "row_labels":
         # Row labels that carry content, which a frame cannot hold.
         data.index = ["first", "second", "third"]
@@ -187,67 +187,14 @@ class StubLibrary:
             raise AssertionError(f"Data asked with {self.data_calls}; expected {expected_data}")
 
 
-# ---- Copy that fails part-way -----------------------------------------------
-
-def break_copy_after_first_column() -> tuple[Any, list[Any]]:
-    """Make Stata's own copy tool fail on every column after the first.
-
-    From the second call on, ``sfi.Frame.store`` receives missing values for
-    a text variable, which Stata's tool itself refuses with an error.
-    Returns the original method, to give back to ``restore_copy``, and the
-    list of variables the copy was asked to store.
-    """
-    from sfi import Frame
-
-    original = Frame.store
-    stored: list[Any] = []
-
-    def store(self: Any, var: Any, obs: Any, val: Any, selectvar: Any = None) -> Any:
-        stored.append(var)
-        if len(stored) > 1:
-            val = [None] * len(val)
-        return original(self, var, obs, val, selectvar)
-
-    Frame.store = store
-    return original, stored
-
-
-def restore_copy(original: Any) -> None:
-    from sfi import Frame
-
-    Frame.store = original
-
-
-def break_count_after_copy(short_of: str) -> Any:
-    """Make the handoff's copy finish without error but one column or row short.
-
-    The copy runs as usual, then the last column (``short_of="column"``) or
-    the last row (``short_of="row"``) is dropped from the new frame, so only
-    the command's own count check can notice. Returns the original copy
-    function, to give back to ``restore_count``.
-    """
-    import stdata360_handoff
-    from sfi import Frame, SFIToolkit
-
-    if short_of not in ("column", "row"):
-        raise ValueError(f"short_of must be column or row, not {short_of!r}")
-    original = stdata360_handoff.copy_table
-
-    def copy_table(frame_name: str, table: Any, widths: list[int]) -> None:
-        original(frame_name, table, widths)
-        if short_of == "column":
-            Frame.connect(frame_name).dropVar(table.names[-1])
-        else:
-            SFIToolkit.stata(f"frame {frame_name}: quietly drop in l")
-
-    stdata360_handoff.copy_table = copy_table
-    return original
-
-
-def restore_count(original: Any) -> None:
-    import stdata360_handoff
-
-    stdata360_handoff.copy_table = original
+def last_call() -> StubLibrary:
+    """Read the last child record back into the same request assertions."""
+    call = json.loads(Path("calls.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    stub = StubLibrary()
+    stub.factory_calls = [(tuple(args), kwargs) for args, kwargs in call["factory"]]
+    stub.data_calls = [(tuple(args), kwargs) for args, kwargs in call["requests"]]
+    stub.closed = call["closed"]
+    return stub
 
 
 # ---- Reading a frame back ---------------------------------------------------
@@ -273,9 +220,10 @@ def assert_frame_matches(name: str, scenario: str) -> None:
         raise AssertionError(f"Frame {name} has columns {found_columns}; expected {columns}")
     if found_rows != rows:
         raise AssertionError(f"Frame {name} rows differ from the made-up table: {found_rows!r}")
-    fixed = [kind for kind in types if re.fullmatch(r"str[0-9]+", kind)]
-    if fixed != types:
-        raise AssertionError(f"Frame {name} has storage types {types}; expected str#")
+    expected = [f"str{max(1, max(len(row[i].encode('utf-8')) for row in rows))}"
+                for i in range(len(columns))]
+    if types != expected:
+        raise AssertionError(f"Frame {name} has storage types {types}; expected {expected}")
 
 
 # ---- Comparison with a reference --------------------------------------------

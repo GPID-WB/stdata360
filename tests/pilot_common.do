@@ -1,14 +1,11 @@
 // Shared helpers for the stdata360 pilot checks.
 // The pilot test do-files load this file; tests/run_pilot_checks.py starts
 // them in a fresh Stata session outside the repository.
-//   do pilot_common.do          defines the Stata helper programs
-//   do pilot_common.do python   also defines the Python guards (needs Python)
 version 16
-args pilot_common_part
 
 foreach name in pilot_fail pilot_pass pilot_assert_installed pilot_state ///
-    pilot_assert_state pilot_capture pilot_assert_message pilot_assert_no_client ///
-    pilot_installed_programs {
+    pilot_assert_state pilot_capture pilot_assert_message pilot_child ///
+    pilot_assert_mata_empty pilot_installed_programs {
     capture program drop `name'
 }
 
@@ -37,7 +34,7 @@ end
 // the user's personal folders that sits earlier on the search path.
 program define pilot_assert_installed
     version 16
-    syntax , plus(string) [NOPYthon]
+    syntax , plus(string)
     if `"`c(sysdir_plus)'"' != `"`plus'/"' pilot_fail install_folder_not_throwaway
     capture which stdata360
     if _rc pilot_fail command_not_installed
@@ -49,11 +46,6 @@ program define pilot_assert_installed
         capture findfile `file'
         if _rc pilot_fail `label_`kind''_not_installed
         if strpos(`"`r(fn)'"', `"`plus'/"') != 1 pilot_fail `label_`kind''_outside_install_folder
-    }
-    if "`nopython'" == "" {
-        // The file Python really imports, not only the file Stata finds.
-        python: import sfi, stdata360_handoff; sfi.Macro.setLocal("imported", stdata360_handoff.__file__)
-        if strpos(`"`imported'"', `"`plus'/"') != 1 pilot_fail handoff_imported_from_elsewhere
     }
 end
 
@@ -135,14 +127,18 @@ program define pilot_assert_message
     }
 end
 
-// Check that no py-xcore client was created and no network call was tried
-// since the Python guards were set.
-program define pilot_assert_no_client
+// One ticket per expected launch. The child consumes it even on an error.
+// The runner compares this list with the complete call record after Stata exits.
+program define pilot_child
     version 16
-    // Python lines inside a program do not see names made in a do-file.
-    python: import __main__; __main__._pilot_report_calls()
-    if `client_calls' != 0 pilot_fail client_created
-    if `network_calls' != 0 pilot_fail network_used
+    args scenario
+    tempname out
+    file open `out' using "next.txt", write text
+    file write `out' "`scenario'" _n
+    file close `out'
+    file open `out' using "expected.txt", write text append
+    file write `out' "`scenario'" _n
+    file close `out'
 end
 
 // Define, at the top level, copies of programs that are private to the
@@ -170,71 +166,15 @@ program define pilot_installed_programs
     run `"`copy'"'
 end
 
-if "`pilot_common_part'" != "python" exit
 
-python:
-import socket as _pilot_socket
-
-from sfi import Macro as _PilotMacro
-
-_pilot_client_calls = []
-_pilot_network_calls = []
-_pilot_creating = []
-
-
-def _pilot_refuse_network(*args, **kwargs):
-    _pilot_network_calls.append(args)
-    raise OSError("Pilot check: no network call is allowed here.")
-
-
-def _pilot_set_guards():
-    """Record and refuse every network call, and count every client created."""
-    _pilot_socket.getaddrinfo = _pilot_refuse_network
-    _pilot_socket.create_connection = _pilot_refuse_network
-    _pilot_socket.socket.connect = _pilot_refuse_network
-    _pilot_socket.socket.connect_ex = _pilot_refuse_network
-    try:
-        import py_xcore
-    except ImportError:
-        return
-    for client in {py_xcore.XcoreClient, py_xcore.SdmxClient}:
-        if "__init__" in vars(client):
-            _pilot_count_creations(client)
-
-
-def _pilot_count_creations(client):
-    original = client.__init__
-
-    def counted(self, *args, **kwargs):
-        # A client class calls its parent class; count the creation once.
-        if not _pilot_creating:
-            _pilot_client_calls.append(type(self).__name__)
-        _pilot_creating.append(client.__name__)
-        try:
-            original(self, *args, **kwargs)
-        finally:
-            _pilot_creating.pop()
-
-    client.__init__ = counted
-
-
-def _pilot_prove_guards():
-    """Create one client on purpose, so the count is known to work."""
-    import py_xcore
-
-    before = len(_pilot_client_calls)
-    py_xcore.XcoreClient("http://localhost").close()
-    if len(_pilot_client_calls) != before + 1:
-        raise AssertionError("The client counter did not see a new client.")
-    try:
-        _pilot_socket.create_connection(("localhost", 9))
-    except OSError:
-        pass
-    if not _pilot_network_calls:
-        raise AssertionError("The network guard did not see a connection attempt.")
-
-
-def _pilot_report_calls():
-    _PilotMacro.setLocal("client_calls", str(len(_pilot_client_calls)))
-    _PilotMacro.setLocal("network_calls", str(len(_pilot_network_calls)))
+// An empty Mata listing has two adjacent separator lines and no objects.
+program define pilot_assert_mata_empty
+    version 16
+    tempfile listing
+    pilot_capture `"`listing'"' mata: mata describe
+    assert r(rc) == 0
+    tempname text
+    scalar `text' = subinstr(fileread(`"`listing'"'), char(13), "", .)
+    assert strpos(`text', "name and extent") > 0
+    assert strpos(`text', "-----" + char(10) + "-----") > 0
 end

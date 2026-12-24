@@ -12,7 +12,7 @@ assert inlist("`pilot_scenario'", "main", "errors", "compare")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
-local expected_command "0.3.0"
+local expected_command "0.4.0"
 local expected_pyxcore "0.9.0"
 local expected_endpoint "https://idpms-qa.worldbank.org/disseminate/sdmx"
 local code_syntax 198
@@ -22,18 +22,16 @@ local code_download_failed 8366
 local code_transfer_failed 8367
 local code_request_refused 8371
 local code_no_data 8372
-local code_python_error 7102
+local code_python_error 8373
 local kenya agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015)
 local message `"`pilot_work'/message.log"'
 
 net install stdata360, from(`"`pilot_source'"')
 pilot_assert_installed, plus(`"`pilot_plus'"')
 
-// Refuse and count every network call and every real client from here on.
-do `"`pilot_tests'/pilot_common.do"' python
-python: _pilot_set_guards()
-
-// Load the stand-in and put its factory in the place of the handoff's.
+// Only the test reads frames inside Stata. The separate child owns the client.
+quietly python query
+assert r(initialized) == 0
 python:
 import sys
 
@@ -45,23 +43,6 @@ try:
     import pilot_stubs
 finally:
     sys.path.pop(0)
-import stdata360_handoff
-
-_pilot_stub = pilot_stubs.StubLibrary()
-stdata360_handoff.make_client = _pilot_stub.factory
-_pilot_copy = []
-
-
-def _pilot_reset():
-    _pilot_stub.reset(Macro.getLocal("scenario"))
-
-
-def _pilot_assert_calls():
-    _pilot_stub.assert_calls(clients=int(Macro.getLocal("clients")),
-                             requests=int(Macro.getLocal("requests")),
-                             closed=int(Macro.getLocal("closed")))
-
-
 def _pilot_assert_frame():
     pilot_stubs.assert_frame_matches(Macro.getLocal("frame"), Macro.getLocal("scenario"))
 
@@ -70,7 +51,7 @@ def _pilot_check_quoted_request():
     """Values with both kinds of quote reach the client and r() as typed."""
     expected = {"agency": 'WB "DEC"', "dataflow": "it's", "key": "KEN\"); print('x')#",
                 "start": "2015"}
-    _pilot_stub.assert_request("https://idpms-qa.worldbank.org/disseminate/sdmx",
+    pilot_stubs.last_call().assert_request("https://idpms-qa.worldbank.org/disseminate/sdmx",
                                expected["agency"], expected["dataflow"], expected["key"],
                                expected["start"])
     for name, value in expected.items():
@@ -89,21 +70,13 @@ def _pilot_check_literal_request():
     expected = {"agency": tick + '=filewrite("' + probe + '","x")' + quote,
                 "dataflow": "WB" + dollar + "S_DATE",
                 "key": "KEN." + tick + "c(pwd)" + quote, "start": "2015"}
-    _pilot_stub.assert_request("https://idpms-qa.worldbank.org/disseminate/sdmx",
+    pilot_stubs.last_call().assert_request("https://idpms-qa.worldbank.org/disseminate/sdmx",
                                expected["agency"], expected["dataflow"], expected["key"],
                                expected["start"])
     for name, value in expected.items():
         found = Macro.getGlobal("r(" + name + ")")
         if found != value:
             raise AssertionError(f"r({name}) is {found!r}; expected {value!r}")
-
-
-def _pilot_break_count(short_of):
-    _pilot_copy[:] = [pilot_stubs.break_count_after_copy(short_of)]
-
-
-def _pilot_restore_count():
-    pilot_stubs.restore_count(_pilot_copy[0])
 
 
 def _pilot_check_literal_message():
@@ -114,17 +87,6 @@ def _pilot_check_literal_message():
         text = stream.read()
     if expected not in text:
         raise AssertionError(f"The message does not show the macro text {expected!r}: {text!r}")
-
-
-def _pilot_break_copy():
-    _pilot_copy[:] = pilot_stubs.break_copy_after_first_column()
-
-
-def _pilot_restore_copy():
-    original, stored = _pilot_copy
-    pilot_stubs.restore_copy(original)
-    if stored != [0, 1]:
-        raise AssertionError(f"The copy stored {stored}; expected the first column, then a failure")
 
 
 def _pilot_save_references():
@@ -154,7 +116,7 @@ program define pilot_get, rclass
     version 16
     gettoken scenario 0 : 0
     gettoken file 0 : 0
-    python: import __main__; __main__._pilot_reset()
+    pilot_child `scenario'
     pilot_capture `"`file'"' stdata360 get `0'
     return add
 end
@@ -165,11 +127,11 @@ end
 // requests and closed clients.
 program define pilot_get_fails
     version 16
-    syntax , scenario(string) code(integer) file(string) ///
-        [clients(integer 1) requests(integer 1) closed(integer 1)]
+    syntax , scenario(string) code(integer) file(string)
     local frame pilot_new
+    mata: mata clear
     pilot_state get_fails
-    python: import __main__; __main__._pilot_reset()
+    pilot_child `scenario'
     pilot_capture `"`file'"' stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) ///
         key(KEN.POP._T._T._T.PS.A) start(2015) frame(`frame')
     if r(rc) != `code' {
@@ -179,7 +141,8 @@ program define pilot_get_fails
     capture confirm new frame `frame'
     if _rc pilot_fail frame_left_by_`scenario'
     pilot_assert_state get_fails
-    python: import __main__; __main__._pilot_assert_calls()
+    pilot_assert_mata_empty
+    python: import pilot_stubs; pilot_stubs.last_call().assert_calls(clients=1, requests=1, closed=1)
 end
 
 // Get a frame from the stand-in and compare it with a reference. The reason
@@ -188,7 +151,7 @@ program define pilot_compare, rclass
     version 16
     syntax , scenario(string) reference(string) file(string) [key(string) environment(string)]
     if "`key'" == "" local key KEN.POP._T._T._T.PS.A
-    python: import __main__; __main__._pilot_reset()
+    pilot_child `scenario'
     pilot_capture `"`file'"' stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) ///
         key(`key') start(2015) frame(pilot_compared)
     if r(rc) != 0 pilot_fail get_failed_in_`scenario'
@@ -214,6 +177,7 @@ if "`pilot_scenario'" == "main" {
     local python_version `r(version)'
     pilot_state before
 
+    mata: mata clear
     // Happy path. The request, the counts and the versions come back in r().
     pilot_get text `"`message'"' , `kenya' frame(made_up)
     assert r(rc) == 0
@@ -233,11 +197,20 @@ if "`pilot_scenario'" == "main" {
     assert "`got_pyxcore_version'" == "`expected_pyxcore'"
     assert "`got_python_version'" == "`python_version'"
     assert "`got_version'" == "`expected_command'"
-    python: _pilot_stub.assert_request("https://idpms-qa.worldbank.org/disseminate/sdmx", "WB.DEC", "DF_WDI_POPULATION", "KEN.POP._T._T._T.PS.A", "2015")
-    python: _pilot_stub.assert_calls(clients=1, requests=1, closed=1)
+    python: pilot_stubs.last_call().assert_request("https://idpms-qa.worldbank.org/disseminate/sdmx", "WB.DEC", "DF_WDI_POPULATION", "KEN.POP._T._T._T.PS.A", "2015")
+    python: pilot_stubs.last_call().assert_calls(clients=1, requests=1, closed=1)
     python: pilot_stubs.assert_frame_matches("made_up", "text")
+    frame made_up {
+        assert c(filename) == "" & c(changed) == 1
+        assert "`:sortedby'" == "" & "`:data label'" == ""
+        foreach var of varlist _all {
+            assert "`:variable label `var''" == ""
+            assert "`:format `var''" == "%9s"
+        }
+    }
     pilot_assert_message `"`message'"' "frame made_up created, 3 rows and 4 columns"
     pilot_assert_message `"`message'"' "frame made_up: list in 1/3"
+    pilot_assert_mata_empty
     frame drop made_up
     pilot_assert_state before
 
@@ -247,7 +220,8 @@ if "`pilot_scenario'" == "main" {
     local shape_empty_cell "2 3"
     local shape_longest_text "1 2"
     local shape_tricky_text "12 2"
-    foreach scenario in accents empty_cell longest_text tricky_text {
+    local shape_categories "2 3"
+    foreach scenario in accents empty_cell longest_text tricky_text categories {
         local frame `scenario'
         pilot_get `scenario' `"`message'"' , `kenya' frame(`frame')
         assert r(rc) == 0
@@ -266,7 +240,7 @@ if "`pilot_scenario'" == "main" {
     pilot_assert_state before
 
     // Values with both kinds of quote reach Python unchanged.
-    python: _pilot_stub.reset("text")
+    pilot_child text
     capture noisily stdata360 get, agency(`"WB "DEC""') dataflow(`"it's"') key(`"KEN"); print('x')#"') start("2015") frame(quoted)
     assert _rc == 0
     foreach name in agency dataflow key start {
@@ -279,7 +253,7 @@ if "`pilot_scenario'" == "main" {
     // backslash keeps this do-file from expanding it first, so the command
     // receives the macro text itself. Had it run, the probe file would exist.
     local probe_file `"`pilot_work'/macro probe.txt"'
-    python: _pilot_stub.reset("macro_text")
+    pilot_child macro_text
     capture noisily stdata360 get, agency(\`=filewrite("`probe_file'","x")') dataflow(WB\$S_DATE) key(KEN.\`c(pwd)') start(2015) frame(macro_text)
     assert _rc == 0
     python: _pilot_check_literal_request()
@@ -304,10 +278,10 @@ if "`pilot_scenario'" == "main" {
     // A value of 5,000 bytes arrives unchanged; one byte more is refused,
     // because Stata's syntax command adds spaces to very long values.
     local long_value = "a" * 5000
-    python: _pilot_stub.reset("text")
+    pilot_child text
     capture noisily stdata360 get, agency(`long_value') dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) frame(long_value)
     assert _rc == 0
-    python: assert _pilot_stub.data_calls[0][0][0] == "a" * 5000, "The 5,000-character value changed"
+    python: assert pilot_stubs.last_call().data_calls[0][0][0] == "a" * 5000, "The 5,000-character value changed"
     frame drop long_value
 
     // The user stays in whatever frame is current.
@@ -321,7 +295,6 @@ if "`pilot_scenario'" == "main" {
 
     // An invalid frame name or a missing or unknown option: Stata's 198,
     // before any client exists.
-    python: _pilot_stub.reset("text")
     foreach bad in "2bad" "a b" "abcdefghijabcdefghijabcdefghijabc" "x,y" {
         capture noisily stdata360 get, `kenya' frame(`bad')
         assert _rc == `code_syntax'
@@ -346,7 +319,6 @@ if "`pilot_scenario'" == "main" {
     pilot_capture `"`message'"' stdata360
     assert r(rc) == `code_syntax'
     pilot_assert_message `"`message'"' "stdata360: type stdata360 setup, stdata360 check or stdata360 get."
-    python: _pilot_stub.assert_calls(clients=0, requests=0, closed=0)
     pilot_assert_state before
 
     // In Stata's own markup (SMCL), the commands to type are marked, and the
@@ -354,7 +326,7 @@ if "`pilot_scenario'" == "main" {
     tempfile smcl_log
     quietly log using `"`smcl_log'"', smcl name(pilot_smcl) replace
     capture noisily stdata360
-    python: _pilot_stub.reset("text")
+    pilot_child text
     capture noisily stdata360 get, `kenya' frame(smcl_link)
     local smcl_rc = _rc
     quietly log close pilot_smcl
@@ -368,32 +340,22 @@ if "`pilot_scenario'" == "main" {
 
     // An existing frame is refused with 110 before any client exists.
     foreach existing in pilot_other default {
-        pilot_get text `"`message'"' , `kenya' frame(`existing')
+        pilot_capture `"`message'"' stdata360 get, `kenya' frame(`existing')
         assert r(rc) == `code_frame_exists'
         pilot_assert_message `"`message'"' "frame `existing' already exists"
         pilot_assert_message `"`message'"' "Nothing was downloaded"
     }
-    python: _pilot_stub.assert_calls(clients=0, requests=0, closed=0)
-    pilot_assert_no_client
     pilot_assert_state before
 
-    // The frame is checked before the setup, and a failed setup stops get
-    // with the check's own code and message. The
-    // test replaces the handoff's version reader for these two calls.
-    python: _pilot_reader = stdata360_handoff.read_pyxcore_install
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.7.0", "abc", "")
-    pilot_get text `"`message'"' , `kenya' frame(pilot_other)
+    // Preflight must reject an existing frame without even starting the child.
+    pilot_capture `"`message'"' stdata360 get, `kenya' frame(pilot_other)
     assert r(rc) == `code_frame_exists'
-    pilot_get text `"`message'"' , `kenya' frame(untested)
+    pilot_get get_untested `"`message'"' , `kenya' frame(untested)
     assert r(rc) == `code_pyxcore_untested'
-    pilot_assert_message `"`message'"' "py-xcore 0.7.0"
+    pilot_assert_message `"`message'"' "py-xcore version: 0.7.0"
     pilot_assert_message `"`message'"' "stdata360 check"
-    python: stdata360_handoff.read_pyxcore_install = _pilot_reader
-    python: _pilot_stub.assert_calls(clients=0, requests=0, closed=0)
     pilot_assert_state before
 
-    pilot_assert_no_client
-    python: _pilot_prove_guards()
     pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
     exit
 }
@@ -458,34 +420,29 @@ if "`pilot_scenario'" == "errors" {
             pilot_assert_message `"`message'"' "Nothing was created"
         }
 
-        // Stata's own copy tool fails after the first column.
-        python: import __main__; __main__._pilot_break_copy()
-        pilot_get_fails, scenario(halfway) code(`code_transfer_failed') file(`"`message'"')
-        python: import __main__; __main__._pilot_restore_copy()
-        pilot_assert_message `"`message'"' "failed to store the string value"
+        // Damage the actual file or shorten it after the handoff wrote its counts.
+        pilot_get_fails, scenario(damaged) code(`code_transfer_failed') file(`"`message'"')
+        pilot_assert_message `"`message'"' "the table could not be copied exactly"
         pilot_assert_message `"`message'"' "Nothing was created"
+        foreach part in column row {
+            pilot_get_fails, scenario(short_`part') code(`code_transfer_failed') file(`"`message'"')
+            pilot_assert_message `"`message'"' "the copy is incomplete"
+            if "`part'" == "column" pilot_assert_message `"`message'"' "3 rows and 3 columns"
+            else pilot_assert_message `"`message'"' "2 rows and 4 columns"
+        }
 
-        // The copy ends without error but one column short: the command's own
-        // count check refuses to name the frame.
-        python: import __main__; __main__._pilot_break_count("column")
-        pilot_get_fails, scenario(incomplete) code(`code_transfer_failed') file(`"`message'"')
-        python: import __main__; __main__._pilot_restore_count()
-        pilot_assert_message `"`message'"' "the copy is incomplete"
-        pilot_assert_message `"`message'"' "3 rows and 3 columns"
-        python: import __main__; __main__._pilot_break_count("row")
-        pilot_get_fails, scenario(incomplete) code(`code_transfer_failed') file(`"`message'"')
-        python: import __main__; __main__._pilot_restore_count()
-        pilot_assert_message `"`message'"' "the copy is incomplete"
-        pilot_assert_message `"`message'"' "2 rows and 4 columns"
+        foreach scenario in bad_status bad_failure no_result {
+            pilot_get_fails, scenario(`scenario') code(`code_python_error') file(`"`message'"')
+            pilot_assert_message `"`message'"' "the separate Python program did not return a usable result."
+        }
+        pilot_assert_message `"`message'"' "line two line three line four line five last line"
+        assert strpos(fileread(`"`message'"'), "discarded line") == 0
 
-        // Unexpected errors reach Stata as 7102.
         pilot_get_fails, scenario(value_error) code(`code_python_error') file(`"`message'"')
         pilot_assert_message `"`message'"' "ValueError: stand-in: the key is not valid"
         pilot_get_fails, scenario(key_error) code(`code_python_error') file(`"`message'"')
         pilot_assert_message `"`message'"' "KeyError"
     }
-    pilot_assert_no_client
-    python: _pilot_prove_guards()
     pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
     exit
 }
@@ -528,5 +485,4 @@ pilot_compare, scenario(fixture) reference(`"`base'"') file(`"`message'"') envir
 assert "`r(code)'" == "different_environment"
 
 pilot_assert_state before
-pilot_assert_no_client
 pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')

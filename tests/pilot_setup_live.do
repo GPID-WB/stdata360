@@ -32,7 +32,7 @@ assert strpos(`"`env_home'"', `"`pilot_run_dir'/"') == 1
 assert strpos(`"`env_home'"', `"`env_user'/.local/share"') != 1
 
 net install stdata360, from(`"`pilot_source'"')
-pilot_assert_installed, plus(`"`pilot_plus'"') nopython
+pilot_assert_installed, plus(`"`pilot_plus'"')
 quietly python query
 assert r(initialized) == 0
 local default_exec `"`r(execpath)'"'
@@ -47,7 +47,7 @@ if "`pilot_scenario'" == "setup" {
     assert `"`r(python_exec)'"' == `"`private'"'
     assert "`r(pyxcore_version)'" == "`expected_pyxcore'"
     assert substr("`r(python_version)'", 1, 5) == "3.13."
-    assert r(restart_needed) == 0
+    assert "`r(restart_needed)'" == ""
     display as text `"uv used: `r(uv)'"'
     if "`pilot_expect_uv'" == "installed" {
         assert `"`r(uv)'"' == `"`pilot_home'/uv/uv"'
@@ -73,13 +73,15 @@ if "`pilot_scenario'" == "setup" {
 
 if "`pilot_scenario'" == "use" {
     confirm file `"`ready'"'
-    // get first: it switches through its own quiet check, and still says so.
+    // get first, without selecting or starting Stata's own Python.
     pilot_capture `"`message'"' stdata360 get, `kenya' frame(kenya)
     assert r(rc) == 0
     local rows = r(N)
     assert `rows' > 0
     assert "`r(pyxcore_version)'" == "`expected_pyxcore'"
-    pilot_assert_message `"`message'"' `"Using stdata360's private Python for this session: `private'"'
+    quietly python query
+    assert r(initialized) == 0
+    assert `"`r(execpath)'"' == `"`default_exec'"'
     pilot_assert_message `"`message'"' "frame kenya created"
     frame kenya {
         confirm variable TIME_PERIOD OBS_VALUE
