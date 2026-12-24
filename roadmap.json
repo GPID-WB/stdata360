@@ -70,20 +70,20 @@
         {
           "id": "numeric-values-arrive-as-numbers",
           "title": "Step 3: numeric values arrive as numbers, and missing values as missing (ClickUp 1gar0bkq2jj)",
-          "status": "idea",
-          "plan": null
+          "status": "done",
+          "plan": ".cg-docs/plans/2026-12-24-numbers-names-default-frames.md"
         },
         {
           "id": "choose-data-by-name",
           "title": "Step 3: choose data by name (country, sex, years) instead of only the series key, with optional start and end (ClickUp 1gar0bkq2jk)",
-          "status": "idea",
-          "plan": null
+          "status": "done",
+          "plan": ".cg-docs/plans/2026-12-24-numbers-names-default-frames.md"
         },
         {
           "id": "default-frame-names",
           "title": "Step 3: default frame names in a simple sequence such as data360_1 (ClickUp 1gar0bkpax5)",
-          "status": "idea",
-          "plan": null
+          "status": "done",
+          "plan": ".cg-docs/plans/2026-12-24-numbers-names-default-frames.md"
         },
         {
           "id": "list-datasets-and-their-codes",

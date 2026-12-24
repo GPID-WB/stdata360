@@ -1,8 +1,8 @@
 ---
 date: 2026-12-24
 title: "Step 3: numbers as numbers, data chosen by name, default frame names"
-status: approved
-completed-phases: []
+status: completed
+completed-phases: [1, 2]
 scope: "Standard"
 brainstorm: null
 language: "both"
@@ -58,7 +58,7 @@ In it, the values and the years are numbers and missing values are missing. Clic
 
 ## Decisions
 
-Andres approved every recommendation below on 24 Dec 2026. The alternatives stay here for the record.
+The owner approved every recommendation below on 24 Dec 2026. The alternatives stay here for the record.
 
 1. **Which columns become numbers.** *Recommended:* the measures, by the role the dataset declares, plus any column that py-xcore itself delivers as a number. All other columns stay text, whatever they look like. Alternative: turn into numbers every column that looks like numbers. That treats the symptom: `UNIT_MULT` would become a number, and a column could change type between two downloads.
 2. **Years.** *Recommended:* `TIME_PERIOD` becomes a number when every period in the table is a four-digit year; with quarters or months it stays text. So `if TIME_PERIOD >= 2015` and `xtset` work at once. The cost: the type depends on the frequency of the data. Alternative: always text, and the user converts it.
@@ -67,8 +67,8 @@ Andres approved every recommendation below on 24 Dec 2026. The alternatives stay
 5. **Key or filters: exactly one.** *Recommended:* both together stop with 198, because the service ignores the filters. Neither also stops with 198, because the request would be the complete dataset, and large downloads are a later step. `key(*)` still asks for the complete dataset, as in 0.4.0, for a user who wants that on purpose. `start()` and `end()` are both optional.
 6. **Default frame name.** *Recommended:* `data360_1`, `data360_2`, ...: the lowest number not in use. `r(frame)` holds the name, for do-files. Alternative: always one more than the highest number; a dropped frame's number would not come back.
 7. **`Float` values.** *Recommended:* store exactly the number py-xcore delivers, as a Stata `float`, and say in the help file that such a dataset carries about 7 digits. The cause is in the dataset's structure at Data360, not here. Rounding the number back inside stdata360 would hide the cause.
-8. **Tell the py-xcore developer.** *Recommended:* two issues on GitHub: a key with filters is accepted although the filters are ignored; and `Float` structures lose digits (ask the structure owners for `Double`). The coordinator writes the texts; nothing is posted without Andres's OK. Step 3 does not wait for them.
-9. **One pull request for the three tasks,** as in step 1. They change the same files and the same request, and Andres tests once. Alternative: three pull requests, with three full checks and three tests.
+8. **Tell the py-xcore developer.** *Recommended:* two issues on GitHub: a key with filters is accepted although the filters are ignored; and `Float` structures lose digits (ask the structure owners for `Double`). The coordinator writes the texts; nothing is posted without the owner's OK. Step 3 does not wait for them.
+9. **One pull request for the three tasks,** as in step 1. They change the same files and the same request, and the owner tests once. Alternative: three pull requests, with three full checks and three tests.
 
 ## Rules between the files
 
@@ -81,7 +81,7 @@ The rules of the step 2 plan stay, except for these changes. Code and tests use 
 - Commas count as spaces. Spaces around `=` are allowed. The word before each `=` is a name; the words up to the next name are its codes.
 - Refused with `request_refused` (8371), before any contact with the service: nothing but spaces and commas, text before the first name, a name with no code, a name given twice, two `=` in a row, a double quote inside, and a code with a colon (the operators, such as `ne:`, which skip py-xcore's check of codes). The message shows an example.
 - `TIME_PERIOD` is refused by py-xcore; the message points to `start()` and `end()`.
-- Only columns with a list of codes (`enumeration` is a `Codelist`) are accepted; any other column is refused with 8371, and the message also mentions a forgotten `=`. py-xcore checks codes only against such a list. The check runs on the structure that comes with the data. *Changed on 24 Dec 2026, approved by Andres.* The first rule accepted every column. The independent review found the gap, and a live test on `TN1:MILLED_RICE` confirmed it: `SOURCE` has no list, and forgetting the `=` after `REF_AREA` returned 25 areas instead of 1.
+- Only columns with a list of codes (`enumeration` is a `Codelist`) are accepted; any other column is refused with 8371, and the message also mentions a forgotten `=`. py-xcore checks codes only against such a list. The check runs on the structure that comes with the data. *Changed on 24 Dec 2026, approved by the owner.* The first rule accepted every column. The independent review found the gap, and a live test on `TN1:MILLED_RICE` confirmed it: `SOURCE` has no list, and forgetting the `=` after `REF_AREA` returned 25 areas instead of 1.
 - Stata removes one pair of outer quotes and joins continued lines before Python sees the text. `r(filters)` holds that text.
 - Codes go to py-xcore as a list, in the order typed. Names and codes are not changed.
 
@@ -191,7 +191,7 @@ Done on 24 Dec 2026 by a fresh Codex Astra at high effort: 13 findings, 6 of the
 - **Requirements**: all
 - **Files**: none, except fixes; closing records in `.cg-docs/` and `roadmap.json` before the final check
 - **Details**: an independent review of the change; deliberate errors in a copy, to see that the tests catch them, among them: treat an attribute as a measure, turn a bad value into missing, send key and filters together, let an operator through, skip the widening of `float`, skip the type check, reuse a frame name; the full run on the exact pull request commit, installed from GitHub.
-- **Acceptance criteria**: the verification surface below, then Andres's test. No merge before Andres says so.
+- **Acceptance criteria**: the verification surface below, then the owner's test. No merge before the owner says so.
 
 ## Testing Strategy
 
@@ -199,10 +199,10 @@ Python tests for each rule; Stata tests in batch mode with a stand-in client and
 
 ## Documentation Checklist
 
-- [ ] README and help file: options, numbers, defaults, codes, results, update note
-- [ ] Comments at the top of `stdata360.ado` and `stdata360_handoff.py`
-- [ ] Version 0.5.0 in its four places
-- [ ] `compound-gpid.md` current focus; context file; roadmap; execution report
+- [x] README and help file: options, numbers, defaults, codes, results, update note
+- [x] Comments at the top of `stdata360.ado` and `stdata360_handoff.py`
+- [x] Version 0.5.0 in its four places
+- [x] `compound-gpid.md` current focus; context file; roadmap; execution report
 
 ## Risks & Mitigations
 
@@ -238,7 +238,7 @@ On a Mac, a user downloads data by name or by key, with optional years and an op
 | V4 | Deliberate errors are caught | list in the execution report | yes |
 | V5 | Independent review has no open finding | review report | yes |
 | V6 | V1 to V3 and the live setup on the exact pull request commit, installed from GitHub | commit status and comment | yes |
-| V7 | Andres's test: Stata from the Dock, and Positron | Andres's message, recorded on the pull request | yes |
+| V7 | The owner's test: Stata from the Dock, and Positron | The owner's message, recorded on the pull request | yes |
 
 ### Constraints
 
@@ -258,7 +258,7 @@ On a Mac, a user downloads data by name or by key, with optional years and an op
 ### Iteration Policy
 
 1. A failed check: find the cause, fix it there, run the check again.
-2. A finding that shows a decision above is wrong: stop and show Andres the evidence.
+2. A finding that shows a decision above is wrong: stop and show the owner the evidence.
 3. Any new commit after the final check needs a new full run.
 
 ### Blocked-Stop Conditions
