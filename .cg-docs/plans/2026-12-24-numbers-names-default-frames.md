@@ -80,7 +80,8 @@ The rules of the step 2 plan stay, except for these changes. Code and tests use 
 
 - Commas count as spaces. Spaces around `=` are allowed. The word before each `=` is a name; the words up to the next name are its codes.
 - Refused with `request_refused` (8371), before any contact with the service: nothing but spaces and commas, text before the first name, a name with no code, a name given twice, two `=` in a row, a double quote inside, and a code with a colon (the operators, such as `ne:`, which skip py-xcore's check of codes). The message shows an example.
-- `TIME_PERIOD` is refused by py-xcore; the message points to `start()` and `end()`. Attributes and measures are accepted, as py-xcore does; the documents show dimensions only.
+- `TIME_PERIOD` is refused by py-xcore; the message points to `start()` and `end()`.
+- Only columns with a list of codes (`enumeration` is a `Codelist`) are accepted; any other column is refused with 8371, and the message also mentions a forgotten `=`. py-xcore checks codes only against such a list. The check runs on the structure that comes with the data. *Changed on 24 Dec 2026, approved by Andres.* The first rule accepted every column. The independent review found the gap, and a live test on `TN1:MILLED_RICE` confirmed it: `SOURCE` has no list, and forgetting the `=` after `REF_AREA` returned 25 areas instead of 1.
 - Stata removes one pair of outer quotes and joins continued lines before Python sees the text. `r(filters)` holds that text.
 - Codes go to py-xcore as a list, in the order typed. Names and codes are not changed.
 

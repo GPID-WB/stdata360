@@ -208,7 +208,10 @@ and one or more codes, as in {cmd:filters(REF_AREA=KEN COL SEX=F)}. Spaces or
 commas can separate the words. Match the dataset's names and codes exactly,
 including capital letters. Use plain codes without quotes or operators such
 as {cmd:ne:}. Give each name once. A wrong name brings up the available
-names. Use {opt start()} and {opt end()} for {cmd:TIME_PERIOD}.
+names. Only columns that have a list of codes are accepted, because without a
+list nobody can check what was typed. For any other column, such as a source,
+download first and then use {helpb keep:keep if}. Use {opt start()} and
+{opt end()} for {cmd:TIME_PERIOD}.
 
 {phang}
 {opt key(string)} is the series key. It is a list of codes, with a dot
@@ -587,7 +590,8 @@ then type {cmd:stdata360 setup}.{p_end}
 filter names and codes, or the periods in {opt start()} and {opt end()}.
 If {opt filters()} is written incorrectly, the message shows an example.
 Match names and codes exactly, including capital letters. A wrong filter
-name brings up the available names.{p_end}
+name brings up the available names. A column without a list of codes cannot
+be used in {opt filters()}.{p_end}
 {synopt:{cmd:8372}}{cmd:no_data}. Data360 has no data for this valid request.
 Try other periods in {opt start()} and {opt end()}, or change {opt key()}
 or {opt filters()}.{p_end}

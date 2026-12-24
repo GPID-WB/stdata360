@@ -123,7 +123,8 @@ def structure(scenario: str, names: list[str]) -> Any:
     if scenario == "no_structure":
         return None
     components = []
-    for name in dict.fromkeys(["ABSENT", *reversed(names)]):
+    # Filters need columns with codes. "ABSENT" has none and is not in the data.
+    for name in dict.fromkeys(["ABSENT", "refAreaCode", "SEX", *reversed(names)]):
         if name == "OTHER":
             continue
         role = Role.DIMENSION
@@ -133,7 +134,7 @@ def structure(scenario: str, names: list[str]) -> Any:
         elif name in {"LABEL", "UNIT_MULT", "TIME_FORMAT", "COUNT", "OBS_STATUS"}:
             role = Role.ATTRIBUTE
             options["attachment_level"] = "O"
-        if name in {"CODED", "UNIT_MULT"}:
+        if name in {"CODED", "UNIT_MULT", "REF_AREA", "refAreaCode", "SEX"}:
             codes = [Code(id=code) for code in ("01", "02", "0", "6")]
             options["local_codes"] = Codelist(id="C", agency="A", items=codes)
         if name == "TIME_FORMAT":

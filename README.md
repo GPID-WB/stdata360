@@ -124,7 +124,7 @@ stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) ///
     start(2015) end(2020)
 ```
 
-Use all seven names to pick one series. If you leave out a name, all available categories for that name come back. Write each name once, followed by `=` and one or more codes. Spaces or commas can separate the words. Match the dataset's names and codes exactly, including capital letters. Use plain codes without quotes or operators such as `ne:`. A wrong name in `filters()` brings up the available names. Use `start()` and `end()` for `TIME_PERIOD`.
+Use all seven names to pick one series. If you leave out a name, all available categories for that name come back. Write each name once, followed by `=` and one or more codes. Spaces or commas can separate the words. Match the dataset's names and codes exactly, including capital letters. Use plain codes without quotes or operators such as `ne:`. A wrong name in `filters()` brings up the available names. `filters()` accepts only columns that have a list of codes, because without a list nobody can check what was typed. For any other column, such as a source, download first and then use `keep if`. Use `start()` and `end()` for `TIME_PERIOD`.
 
 The command picks the first free frame name from `data360_1`, `data360_2`, and so on. It shows the name and stores it in `r(frame)`. You stay in your current frame. The new frame has no file name and is marked as unsaved.
 
@@ -173,7 +173,7 @@ Each planned failure shows a message and stops with its own return code, the num
 | 8368 | `setup_unavailable` | `stdata360 setup` runs on a Mac only, for now. The message shows the steps by hand. |
 | 8369 | `setup_failed` | `stdata360 setup` could not finish: `uv` could not be installed (the message shows the line to type in Terminal), an install step failed (the message names it), the folder name holds a character setup cannot use or is not a full path, another setup is running in the same folder, the folder holds a `python` or `cache` folder that setup did not make, or Stata cannot find your home folder or write a temporary file. Details are in `setup.log`. |
 | 8370 | `python_other_started` | `setup` only. Stata is using the private Python that setup would rebuild. Restart Stata, then type `stdata360 setup`. |
-| 8371 | `request_refused` | Check the agency, dataset, key, filter names and codes, or the periods in `start()` and `end()`. If `filters()` is written incorrectly, the message shows an example. A wrong filter name brings up the available names. |
+| 8371 | `request_refused` | Check the agency, dataset, key, filter names and codes, or the periods in `start()` and `end()`. If `filters()` is written incorrectly, the message shows an example. A wrong filter name brings up the available names. A column without a list of codes cannot be used in `filters()`. |
 | 8372 | `no_data` | Data360 has no data for this valid request. Try other periods in `start()` and `end()`, or change `key()` or `filters()`. |
 | 8373 | `program_failed` | The separate Python program did not return a usable result. The message shows the last lines the program wrote, if available. |
 

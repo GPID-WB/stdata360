@@ -394,6 +394,14 @@ if "`pilot_scenario'" == "main" {
     frame drop data360_3
     pilot_assert_state before
 
+    // A column without codes cannot be checked, so a forgotten = stops too.
+    foreach bad in "REF_AREA=KEN ABSENT=World Bank" "ABSENT=a, REF_AREA KEN" {
+        pilot_get text `"`message'"' , `flow' filters(`bad')
+        assert r(rc) == `code_request_refused'
+        pilot_assert_message `"`message'"' "ABSENT has no list of codes in dataset DF_WDI_POPULATION"
+        pilot_assert_state before
+    }
+
     // Invalid filters must stop before the client is even created.
     foreach bad in ", ," "stray AREA=A" "AREA=" "AREA=A AREA=B" "AREA==A" ///
         "AREA=ne:BAD" `"AREA="A""' {

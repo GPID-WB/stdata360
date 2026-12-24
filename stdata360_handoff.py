@@ -274,6 +274,28 @@ def parse_filters(text: str) -> dict[str, list[str]]:
     return filters
 
 
+def check_filter_columns(filters: dict[str, list[str]], structure: Any, dataflow: str) -> None:
+    """Refuse a filter on a column without a list of codes.
+
+    py-xcore checks codes only against such a list. In any other column, a
+    typing mistake (such as a forgotten =) would change the request in silence.
+    """
+    from pysdmx.model import Codelist, Schema
+
+    if not isinstance(structure, Schema):
+        return  # check_table refuses the table.
+    listed = {item.id for item in structure.components if isinstance(item.enumeration, Codelist)}
+    for name in filters:
+        if name not in listed:
+            raise GetFailure("request_refused", "uncoded_filter", [
+                f"stdata360: filters() cannot be used with {name}, so no frame was made.",
+                f"  {name} has no list of codes in dataset {dataflow}, so a typing mistake "
+                "would go unnoticed.",
+                f"  Leave {name} out and keep the rows you need after the download. "
+                "Also check that every name in filters() is followed by =.",
+            ])
+
+
 def download(*, endpoint: str, agency: str, dataflow: str, key: str, filters: str,
              start: str, end: str) -> Any:
     """Keep the structure as well as the data. Close the client on every path."""
@@ -287,12 +309,15 @@ def download(*, endpoint: str, agency: str, dataflow: str, key: str, filters: st
     try:
         client = make_client(endpoint)
         try:
-            return client.get_data(agency, dataflow, key=key or None, filters=choices,
-                                   start_period=start or None, end_period=end or None)
+            dataset = client.get_data(agency, dataflow, key=key or None, filters=choices,
+                                      start_period=start or None, end_period=end or None)
         finally:
             client.close()
     except PyXcoreError as error:
         raise download_failure(error, agency=agency, dataflow=dataflow) from error
+    if choices:
+        check_filter_columns(choices, getattr(dataset, "structure", None), dataflow)
+    return dataset
 
 
 def read_table(data: Any) -> Table:

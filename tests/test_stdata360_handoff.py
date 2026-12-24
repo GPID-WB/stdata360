@@ -736,6 +736,7 @@ class DownloadTests(unittest.TestCase):
         choices = {"refAreaCode": ["01", "CoL"], "GROUP": ["a", "B"], "group": ["x"]}
         for start, end in (("", ""), ("", "2020"), ("2015", "2020")):
             client = StubClient()
+            client.structure = schema(dimensions=list(choices), coded=list(choices))
             options = dict(REQUEST, key="", filters="refAreaCode = 01, CoL GROUP=a B, group=x",
                            start=start, end=end)
             with patch.object(handoff, "make_client", return_value=client):
@@ -745,6 +746,30 @@ class DownloadTests(unittest.TestCase):
                                                   end_period=end or None))])
             self.assertEqual(list(client.calls[0][1]["filters"]), list(choices))
             self.assertEqual(client.closed, 1)
+
+    def test_filters_need_columns_with_codes(self):
+        structure = schema(dimensions=["AREA", "SERIES"], attributes=["SOURCE", "LINKED"],
+                           coded=["AREA"], references=["LINKED"])
+        for filters, name in (("SOURCE=World Bank", "SOURCE"), ("SERIES=a, AREA KEN", "SERIES"),
+                              ("AREA=01 SOURCE=x", "SOURCE"), ("LINKED=01", "LINKED")):
+            client = StubClient(data=text_data(["AREA"], []))
+            client.structure = structure
+            with self.subTest(filters=filters), \
+                    patch.object(handoff, "make_client", return_value=client), \
+                    self.assertRaises(handoff.GetFailure) as caught:
+                handoff.download(**dict(REQUEST, key="", filters=filters))
+            self.assertEqual(caught.exception.failure, "request_refused")
+            self.assertIn(f"{name} has no list of codes", str(caught.exception))
+            self.assertIn("followed by =", str(caught.exception))
+            self.assertEqual(client.closed, 1)
+
+    def test_filter_check_leaves_other_requests_alone(self):
+        client = StubClient()
+        client.structure = schema(dimensions=["SERIES"])
+        self.assertIs(self.download(client).structure, client.structure)
+        client.structure = None
+        with patch.object(handoff, "make_client", return_value=client):
+            self.assertIsNone(handoff.download(**dict(REQUEST, key="", filters="A=1")).structure)
 
     def test_explicit_wildcard_and_no_years(self):
         client = StubClient()
@@ -1070,6 +1095,7 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(tuple(options), handoff.OPTIONS)
         write_request(self.request, {**TESTED, **options})
         self.client.data = text_data(["CODE"], [["01"]])
+        self.client.structure = schema(dimensions=["C", "CODE"], coded=["C"])
         self.run_get()
         self.assertEqual(self.client.calls[0][1], dict(key=None, filters={"C": ["01", "02"]},
                                                       start_period="2015", end_period="2020"))
