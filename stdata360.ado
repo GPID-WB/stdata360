@@ -1036,6 +1036,10 @@ program define stdata360_setup_script
     file write `fh' `"PATH=\${STDATA360_SETUP_PATH:-/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:\${HOME:-/nonexistent}/.local/bin:\${HOME:-/nonexistent}/.cargo/bin}"' _n
     file write `fh' `"export PATH"' _n
     file write `fh' `""' _n
+    file write `fh' `"# On macOS these two can point a Python at another one's libraries, even with -I."' _n
+    file write `fh' `"# Setup would then judge a good private Python as broken and rebuild it."' _n
+    file write `fh' `"unset __PYVENV_LAUNCHER__ PYTHONEXECUTABLE"' _n
+    file write `fh' `""' _n
     file write `fh' `"log="""' _n
     file write `fh' `"locked=0"' _n
     file write `fh' `"uv="""' _n

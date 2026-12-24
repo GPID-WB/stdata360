@@ -788,9 +788,13 @@ def setup_offline_case(ctx: Context) -> list[Outcome]:
     with_uv_spaces = {"STDATA360_SETUP_PATH": f"{standin_spaces}:{SYSTEM_PATH}"}
     calls_spaces = {"uv_calls": str(standin_spaces / "uv-calls.log")}
     guards = {"system_path": SYSTEM_PATH, "standin": str(standin)}
+    other = ctx.bare_python or "/usr/bin/python3"
+    other_python = {"__PYVENV_LAUNCHER__": other, "PYTHONEXECUTABLE": other}
     return run_sessions(ctx, "setup-offline", [
         Session("main", "pilot_setup.do", "main", environment=with_uv, values=calls),
-        Session("main-spaces", "pilot_setup.do", "main", environment=with_uv_spaces,
+        # The two Mac settings must not make setup rebuild a good private Python.
+        Session("main-spaces", "pilot_setup.do", "main",
+                environment={**with_uv_spaces, **other_python},
                 values=calls_spaces, home="main spaces/home with spaces"),
         # Setup refuses folders it did not make, a second setup, another
         # system and a failed install, with the right message each time.

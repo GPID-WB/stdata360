@@ -4,6 +4,7 @@ These tests run the file exchange without Stata or the Data360 service.
 """
 
 import ast
+import os
 import re
 import sys
 import unittest
@@ -787,6 +788,29 @@ class ProgramTests(unittest.TestCase):
                 handoff.main(self.argv)
         self.factory.assert_not_called()
         self.assertFalse(self.result.exists())
+
+    @unittest.skipUnless(Path("/dev/fd").is_dir(), "needs a list of open files")
+    def test_result_appears_only_after_data_and_messages_are_closed(self):
+        # Stata reads the data once the result exists, so a file that is still
+        # open then could reach Stata cut short, with status=ok.
+        self.client.data = text_data(["CODE"], [["KEN"]])
+        publish, moments = Path.replace, []
+
+        def watch(source, target):
+            still_open = []
+            for number in os.listdir("/dev/fd"):
+                try:
+                    found = os.fstat(int(number))
+                except OSError:  # the listing's own entry is gone by now
+                    continue
+                still_open += [path.name for path in (self.data, self.message)
+                               if os.path.samestat(found, path.stat())]
+            moments.append((Path(target).exists(), still_open))
+            return publish(source, target)
+
+        with patch.object(Path, "replace", watch):
+            self.run_get()
+        self.assertEqual(moments, [(False, [])])
 
     def test_failed_publication_removes_unfinished_result(self):
         self.result.mkdir()
