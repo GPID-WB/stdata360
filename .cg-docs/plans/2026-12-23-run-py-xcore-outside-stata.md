@@ -48,7 +48,7 @@ tags: [stata, python, py-xcore, separate-program, stata-mcp]
 7. **Same data rule as today:** complete text columns only. One small difference: column names may use only plain letters, digits and `_`, at most 32 characters. Today Stata judges the name and also accepts accented letters.
 8. **Windows** gets its own start line, written but not run, and the documents say so, as they do today. Step 5 tests it.
 
-Added after the independent review of this plan (23 Dec 2026):
+Added after the independent review of this plan, and approved by Andres (23 Dec 2026):
 
 9. **Tables that cannot be a useful frame** are refused with 8367: a table with rows but no columns, and more columns than the file format holds (32,767). Version 0.3.0 made a frame with rows and no variables in the first case. Data360 is not expected to send either.
 
