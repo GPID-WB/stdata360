@@ -4,6 +4,7 @@ These tests run the file exchange without Stata or the Data360 service.
 """
 
 import ast
+import math
 import os
 import re
 import sys
@@ -297,10 +298,10 @@ class PackageFileTests(unittest.TestCase):
         # net install skips .sh files, so the setup script is never listed (plan F8).
         self.assertNotIn("stdata360_setup.sh", manifest)
 
-    def test_version_is_0_4_0_in_all_four_places(self) -> None:
-        self.assertEqual(handoff.HANDOFF_VERSION, "0.4.0")
+    def test_version_is_0_5_0_in_all_four_places(self) -> None:
+        self.assertEqual(handoff.HANDOFF_VERSION, "0.5.0")
         command = COMMAND_FILE.read_text(encoding="utf-8")
-        self.assertRegex(command, r"^\*! version 0\.4\.0 ")
+        self.assertRegex(command, r"^\*! version 0\.5\.0 ")
 
     def test_own_return_codes_are_distinct_and_outside_stata_ranges(self) -> None:
         command = COMMAND_FILE.read_text(encoding="utf-8")
@@ -374,13 +375,40 @@ REQUEST = {
     "agency": "WB.DEC",
     "dataflow": "DF_WDI_POPULATION",
     "key": "KEN.POP._T._T._T.PS.A",
+    "filters": "",
     "start": "2015",
+    "end": "",
 }
 
 
-def table(names: list, rows: list[list]) -> "handoff.Table":
-    columns = [[row[index] for row in rows] for index in range(len(names))]
-    return handoff.Table(names=names, columns=columns, rows=len(rows))
+def schema(*, measures=(), attributes=(), dimensions=(), coded=(), references=()):
+    from pysdmx.model import Code, Codelist, Component, Components, Concept, Role, Schema
+
+    columns = []
+    for names, role in ((measures, Role.MEASURE), (attributes, Role.ATTRIBUTE),
+                        (dimensions, Role.DIMENSION)):
+        for name in names:
+            options = {"attachment_level": "O"} if role == Role.ATTRIBUTE else {}
+            if name in coded:
+                options["local_codes"] = Codelist(id="C", agency="A", items=[Code(id="01")])
+            if name in references:
+                options["local_enum_ref"] = "Codelist=A:C(1.0)"
+            columns.append(Component(id=name, concept=Concept(id=name), required=False,
+                                     role=role, **options))
+    return Schema(context="dataflow", agency="A", id="F", components=Components(columns))
+
+
+def arrow(values, kind="string"):
+    """Build the same arrays as pysdmx, keeping NaN distinct from null."""
+    import pandas as pd
+    import pyarrow as pa
+
+    dtype = pa.type_for_alias(kind)
+    return pd.Series(pa.array(values, type=dtype), dtype=pd.ArrowDtype(dtype))
+
+
+def checked(data, structure):
+    return handoff.check_table(handoff.read_table(data), structure)
 
 
 class StubClient:
@@ -389,6 +417,7 @@ class StubClient:
     def __init__(self, data: object = None, error: BaseException | None = None) -> None:
         self.data = data
         self.error = error
+        self.structure = schema(dimensions=["CODE"])
         self.calls: list[tuple[tuple, dict]] = []
         self.closed = 0
 
@@ -396,7 +425,7 @@ class StubClient:
         self.calls.append((args, kwargs))
         if self.error is not None:
             raise self.error
-        return SimpleNamespace(data=self.data)
+        return SimpleNamespace(data=self.data, structure=self.structure)
 
     def close(self) -> None:
         self.closed += 1
@@ -407,29 +436,35 @@ def text_data(names: list[str], rows: list[list[str | None]]):
     import pandas as pd
 
     data = pd.DataFrame({
-        index: pd.array([row[index] for row in rows], dtype="string[pyarrow]")
+        index: arrow([row[index] for row in rows])
         for index in range(len(names))
     })
     data.columns = names
     return data
 
 
+@unittest.skipUnless(find_spec("py_xcore"), "py-xcore is needed")
 class CheckTableTests(unittest.TestCase):
+    def text_types(self, names, rows):
+        return [c.kind for c in checked(text_data(names, rows), schema(dimensions=["CODE"]))]
+
     def assert_refused(self, reason: str, names: list, rows: list[list]) -> str:
         with self.assertRaises(handoff.GetFailure) as refused:
-            handoff.check_table(table(names, rows))
+            # Invalid Unicode and mixed cells cannot be put in an Arrow string.
+            import pandas as pd
+
+            data = pd.DataFrame(rows, columns=names, dtype=object)
+            checked(data, schema(dimensions=["CODE"]))
         self.assertEqual(refused.exception.failure, "transfer_failed")
         self.assertEqual(refused.exception.reason, reason)
         return "\n".join(refused.exception.lines)
 
     def test_text_table_is_accepted_with_widths_in_bytes(self) -> None:
-        widths = handoff.check_table(
-            table(["CODE", "NAME", "EMPTY"], [["KEN", "Kényà", ""], ["A", "São Tomé", ""]]),
-        )
-        self.assertEqual(widths, [3, len("São Tomé".encode("utf-8")), 1])
+        types = self.text_types(["CODE", "NAME", "EMPTY"], [["KEN", "Kényà", ""], ["A", "São Tomé", ""]])
+        self.assertEqual(types, ["str3", f"str{len('São Tomé'.encode())}", "str1"])
 
     def test_table_with_columns_and_no_rows_is_accepted(self) -> None:
-        self.assertEqual(handoff.check_table(table(["CODE", "NOTE"], [])), [1, 1])
+        self.assertEqual(self.text_types(["CODE", "NOTE"], []), ["str1", "str1"])
 
     def test_broken_unicode_identifies_the_cell(self) -> None:
         message = self.assert_refused("broken_unicode", ["CODE", "NOTE"],
@@ -439,7 +474,7 @@ class CheckTableTests(unittest.TestCase):
     def test_longest_text_is_counted_in_bytes(self) -> None:
         longest = "é" * 1022 + "a"
         self.assertEqual(len(longest.encode("utf-8")), handoff.MAX_TEXT_BYTES)
-        self.assertEqual(handoff.check_table(table(["LONG"], [[longest]])), [2045])
+        self.assertEqual(self.text_types(["LONG"], [[longest]]), ["str2045"])
         too_long = "é" * 1023
         self.assertLess(len(too_long), handoff.MAX_TEXT_BYTES)
         message = self.assert_refused("text_too_long", ["LONG"], [[too_long]])
@@ -453,12 +488,7 @@ class CheckTableTests(unittest.TestCase):
                 self.assertIn("VALUE", message)
                 self.assertIn("row 2", message)
 
-    def test_missing_cell_is_refused_and_empty_text_is_not(self) -> None:
-        message = self.assert_refused("missing_cell", ["CODE", "NOTE"], [["a", ""], ["b", None]])
-        self.assertIn("NOTE", message)
-        self.assertIn("row 2", message)
-
-    def test_not_text_is_reported_before_missing(self) -> None:
+    def test_mixed_column_is_refused_even_after_a_gap(self):
         self.assert_refused("not_text", ["VALUE"], [[None], [2.5]])
 
     def test_invalid_column_name_is_refused(self) -> None:
@@ -472,7 +502,7 @@ class CheckTableTests(unittest.TestCase):
         for name in ("_all", "_skip", "_cons", "_b", "strL", "str5", "str2045", "with"):
             with self.subTest(name=name):
                 self.assert_refused("invalid_name", ["CODE", name], [["a", "b"]])
-        self.assertEqual(handoff.check_table(table(["string", "str", "withdrawn"], [["a", "b", "c"]])), [1, 1, 1])
+        self.assertEqual(self.text_types(["string", "str", "withdrawn"], [["a", "b", "c"]]), ["str1"] * 3)
 
     def test_text_with_a_nul_character_is_refused(self) -> None:
         message = self.assert_refused("nul_character", ["CODE", "NOTE"], [["a", "x"], ["b", "KEN\x00extra"]])
@@ -481,15 +511,15 @@ class CheckTableTests(unittest.TestCase):
 
     def test_control_characters_and_spaces_other_than_nul_are_accepted(self) -> None:
         cells = [" lead", "trail ", "   ", "a\tb", "two\nlines", "a\rb", "\x01", "{brace}"]
-        widths = handoff.check_table(table(["TEXT"], [[cell] for cell in cells]))
-        self.assertEqual(widths, [max(len(cell.encode("utf-8")) for cell in cells)])
+        types = self.text_types(["TEXT"], [[cell] for cell in cells])
+        self.assertEqual(types, [f"str{max(len(cell.encode()) for cell in cells)}"])
 
     def test_repeated_column_name_is_refused(self) -> None:
         message = self.assert_refused("repeated_name", ["CODE", "NOTE", "CODE"], [["a", "b", "c"]])
         self.assertIn("CODE", message)
 
     def test_names_differing_only_in_case_are_distinct(self) -> None:
-        self.assertEqual(handoff.check_table(table(["code", "CODE"], [["a", "b"]])), [1, 1])
+        self.assertEqual(self.text_types(["code", "CODE"], [["a", "b"]]), ["str1"] * 2)
 
 
 @unittest.skipUnless(find_spec("pandas") and find_spec("pyarrow"), "pandas with pyarrow is needed")
@@ -501,14 +531,14 @@ class ReadTableTests(unittest.TestCase):
         self.assertEqual(read.columns, [["1", "2"], ["x", None], ["", "é"]])
         self.assertEqual(read.rows, 2)
 
-    def test_numbers_stay_numbers_so_the_check_refuses_them(self) -> None:
+    def test_numbers_keep_their_type_and_both_kinds_of_missing(self):
         import pandas as pd
 
-        read = handoff.read_table(pd.DataFrame({"VALUE": [1.5, float("nan")]}))
-        self.assertEqual(read.columns, [[1.5, None]])
-        with self.assertRaises(handoff.GetFailure) as refused:
-            handoff.check_table(read)
-        self.assertEqual(refused.exception.reason, "not_text")
+        data = pd.DataFrame({t: arrow([1.5, math.nan, None], t) for t in ("float32", "float64")})
+        self.assertEqual(data.float32.isna().tolist(), [False, False, True])
+        read = handoff.read_table(data)
+        self.assertEqual(read.columns, [[1.5, None, None]] * 2)
+        self.assertEqual([dtype.itemsize for dtype in read.dtypes], [4, 8])
 
     def test_table_with_no_rows(self) -> None:
         read = handoff.read_table(text_data(["A", "B"], []))
@@ -523,7 +553,9 @@ class ReadTableTests(unittest.TestCase):
         reordered.index = [1, 0]
         repeated = text_data(["A"], [["x"], ["y"]])
         repeated.index = [0, 0]
-        for data in (labelled, named, reordered, repeated):
+        boolean = text_data(["A"], [["x"], ["y"]])
+        boolean.index = [False, True]
+        for data in (labelled, named, reordered, repeated, boolean):
             with self.subTest(index=list(data.index)):
                 with self.assertRaises(handoff.GetFailure) as refused:
                     handoff.read_table(data)
@@ -556,6 +588,127 @@ class ReadTableTests(unittest.TestCase):
         self.assertEqual(read.columns[read.names.index("TIME_PERIOD")], ["2015", "2017"])
 
 
+@unittest.skipUnless(find_spec("py_xcore"), "py-xcore is needed")
+class ColumnTests(unittest.TestCase):
+    def column(self, values, kind="string", name="VALUE", structure=None):
+        import pandas as pd
+
+        if structure is None:
+            structure = schema(measures=["VALUE"], dimensions=["TIME_PERIOD"])
+        return checked(pd.DataFrame({name: arrow(values, kind)}), structure)[0]
+
+    def refused(self, reason, *args, **kwargs):
+        with self.assertRaises(handoff.GetFailure) as error:
+            self.column(*args, **kwargs)
+        self.assertEqual((error.exception.failure, error.exception.reason), ("transfer_failed", reason))
+
+    def test_text_checks_run_even_on_numeric_measures(self):
+        for value, reason in [("0" * 2046, "text_too_long"), ("1\x00", "nul_character")]:
+            self.refused(reason, ["n/a", value])
+
+    def test_measure_text(self):
+        values = ["007", "1e5", ".5", "1.", "+1.2E-2", "-.5", "-0", "", None,
+                  "123.0000000000000001", "9007199254740992", "9007199254740994"]
+        column = self.column(values)
+        self.assertEqual(column.kind, "double")
+        self.assertEqual(column.cells, [7, 100000, .5, 1, .012, -.5, 0, None, None,
+                                        123, 2**53, 2**53 + 2])
+
+    def test_bad_measure_keeps_every_cell(self):
+        for bad in ["1,000", " 1", "1 ", " ", "٢", "1e٢", "NaN", "Inf", "1e400",
+                    "1e-400", "9007199254740993", "90071992547409930e-1",
+                    "1e9999999999999999999999", ".", "1.2.3", "1_0", "<0.1", "1\n"]:
+            with self.subTest(bad=bad):
+                column = self.column(["02", None, bad, "later"])
+                self.assertEqual(column.kind, f"str{max(5, len(bad.encode()))}")
+                self.assertEqual(column.cells, ["02", "", bad, "later"])
+                self.assertEqual(column.example, bad)
+
+    def test_years_and_other_periods(self):
+        years = self.column(["0001", "2020", None, ""], name="TIME_PERIOD")
+        self.assertEqual((years.kind, years.cells), ("int", [1, 2020, None, None]))
+        for other in ["2020-Q1", "2020-01", "٢٠٢٠", "999", "12020", " 2020"]:
+            column = self.column(["2019", other, ""], name="TIME_PERIOD")
+            self.assertTrue(column.kind.startswith("str"))
+            self.assertEqual(column.cells, ["2019", other, ""])
+            self.assertFalse(column.example)
+
+    def test_only_blanks(self):
+        for name in ("TIME_PERIOD", "VALUE", "EXTRA"):
+            column = self.column([None, ""], name=name)
+            self.assertEqual((column.kind, column.cells, column.example), ("str1", ["", ""], ""))
+        for kind, expected in [("float32", "float"), ("float64", "double"), ("int32", "double")]:
+            column = self.column([None, None], kind)
+            self.assertEqual((column.kind, column.cells), (expected, [None, None]))
+
+    def test_code_list_overrides_measure_and_year_rules(self):
+        for option in ("coded", "references"):
+            structure = schema(measures=["VALUE"], dimensions=["TIME_PERIOD"], attributes=["CODE"],
+                               **{option: ["VALUE", "TIME_PERIOD", "CODE"]})
+            for name, values in [("VALUE", ["01", "602"]), ("CODE", ["01", "602"]),
+                                 ("TIME_PERIOD", ["2020", "2021"])]:
+                column = self.column(values, name=name, structure=structure)
+                self.assertEqual((column.kind, column.cells, column.example),
+                                 (f"str{len(values[1])}", values, ""))
+                self.refused("numeric_code", [1], "int32", name, structure)
+
+    def test_exact_name_and_declared_role(self):
+        structure = schema(measures=["value", "ABSENT"], attributes=["CODE"], dimensions=["ID"])
+        for name in ("VALUE", "CODE", "ID", "TIME_PERIOD"):
+            column = self.column(["2020", None], name=name, structure=structure)
+            self.assertEqual((column.kind, column.cells), ("str4", ["2020", ""]))
+        self.assertEqual(self.column([7], "int32", "CODE", structure).kind, "double")
+        self.refused("unknown_number", [None], "float64", "VALUE", structure)
+
+    def test_missing_or_unusable_structure(self):
+        data = text_data(["VALUE"], [["12"]])
+        for structure in (None, "dataflow=A:F(1.0)", schema()):
+            with self.subTest(structure=structure), self.assertRaises(handoff.GetFailure) as error:
+                checked(data, structure)
+            self.assertEqual(error.exception.reason, "structure")
+
+    def test_dates_and_booleans_are_never_text_or_numbers(self):
+        from datetime import date
+
+        for values, kind in [([True], "bool"), ([date(2020, 1, 1)], "date32"),
+                             ([None], "bool"), ([None], "date32")]:
+            self.refused("unsupported_type", values, kind)
+
+    def test_whole_numbers_must_survive_as_doubles(self):
+        for sign in (-1, 1):
+            exact = sign * (2**53 + 2)
+            column = self.column([exact, None], "int64")
+            self.assertEqual((column.kind, column.cells), ("double", [exact, None]))
+            self.refused("unsafe_number", [sign * (2**53 + 1)], "int64")
+        self.refused("unsafe_number", [2**64 - 1], "uint64")
+
+    def test_float_limits_and_whole_column_widening(self):
+        low, high = 2.0**-127, (2 - 2.0**-23) * 2.0**126
+        for sign in (-1, 1):
+            values = [sign * low, sign * high, 0, None]
+            column = self.column(values, "float32")
+            self.assertEqual((column.kind, column.cells), ("float", values))
+            for value in (low - 2.0**-149, 2.0**127):
+                values = [0.5, sign * value, None]
+                column = self.column(values, "float32")
+                self.assertEqual((column.kind, column.cells), ("double", values))
+
+    def test_double_limits(self):
+        for sign in (-1, 1):
+            large = sign * 2**1022
+            self.assertEqual(self.column([str(large)]).cells, [large])
+            for text in (str(sign * 2**1023), str(sign * 2.2e-308)):
+                self.assertEqual(self.column([text]).example, text)
+            values = [0, sign * 2.3e-308, sign * 8.9e307]
+            column = self.column(values, "float64")
+            self.assertEqual((column.kind, column.cells), ("double", values))
+            self.assertEqual(self.column([str(values[1])]).cells, [values[1]])
+            for value in (math.nextafter(2.3e-308, 0), math.nextafter(8.9e307, math.inf), math.inf):
+                self.refused("unsafe_number", [sign * value], "float64")
+                text = str(sign * value)
+                self.assertEqual(self.column([text]).example, text)
+
+
 @unittest.skipUnless(find_spec("py_xcore"), "py-xcore is not installed in this Python")
 class DownloadTests(unittest.TestCase):
     def download(self, client: StubClient):
@@ -566,10 +719,59 @@ class DownloadTests(unittest.TestCase):
 
     def test_passes_the_request_unchanged_and_closes_the_client(self) -> None:
         client = StubClient(data="table")
-        self.assertEqual(self.download(client), "table")
+        result = self.download(client)
+        self.assertEqual(result.data, "table")
+        self.assertIs(result.structure, client.structure)
         self.assertEqual(client.calls, [(("WB.DEC", "DF_WDI_POPULATION"),
-                                         {"key": "KEN.POP._T._T._T.PS.A", "start_period": "2015"})])
+                                         {"key": "KEN.POP._T._T._T.PS.A", "filters": None,
+                                          "start_period": "2015", "end_period": None})])
         self.assertEqual(client.closed, 1)
+
+    def test_filters_and_optional_years(self):
+        choices = {"refAreaCode": ["01", "CoL"], "GROUP": ["a", "B"], "group": ["x"]}
+        for start, end in (("", ""), ("", "2020"), ("2015", "2020")):
+            client = StubClient()
+            options = dict(REQUEST, key="", filters="refAreaCode = 01, CoL GROUP=a B, group=x",
+                           start=start, end=end)
+            with patch.object(handoff, "make_client", return_value=client):
+                handoff.download(**options)
+            self.assertEqual(client.calls, [(("WB.DEC", "DF_WDI_POPULATION"),
+                                             dict(key=None, filters=choices, start_period=start or None,
+                                                  end_period=end or None))])
+            self.assertEqual(list(client.calls[0][1]["filters"]), list(choices))
+            self.assertEqual(client.closed, 1)
+
+    def test_explicit_wildcard_and_no_years(self):
+        client = StubClient()
+        with patch.object(handoff, "make_client", return_value=client):
+            handoff.download(**dict(REQUEST, key="*", start=""))
+        self.assertEqual(client.calls[0][1], dict(key="*", filters=None, start_period=None, end_period=None))
+
+    def test_invalid_selection_stops_before_client_creation(self):
+        for key, filters in (("", ""), ("K", "A=1")):
+            with patch.object(handoff, "make_client") as factory, self.assertRaises(handoff.GetFailure) as caught:
+                handoff.download(**dict(REQUEST, key=key, filters=filters))
+            factory.assert_not_called()
+            self.assertEqual(caught.exception.failure, "request_refused")
+
+    def test_bad_filters_never_make_a_client(self):
+        for filters in (" , , ", "before A=1", "A=", "A= B=x", "A=1 B=", "A=1 A=2", "A==1",
+                        "A=1 = =2", "=1", 'A="1"', 'A=1 B=x"', "A=ne:BAD", "A=x foo:bar"):
+            with self.subTest(filters=filters), patch.object(handoff, "make_client") as factory:
+                with self.assertRaises(handoff.GetFailure) as caught:
+                    handoff.download(**dict(REQUEST, key="", filters=filters))
+                factory.assert_not_called()
+                self.assertEqual(caught.exception.failure, "request_refused")
+                self.assertIn("Example: filters(", str(caught.exception))
+
+    def test_time_filter_goes_to_the_library(self):
+        from py_xcore import QueryError
+
+        client = StubClient(error=QueryError("TIME_PERIOD requires an operator"))
+        with patch.object(handoff, "make_client", return_value=client), self.assertRaises(handoff.GetFailure) as error:
+            handoff.download(**dict(REQUEST, key="", filters="TIME_PERIOD=2015"))
+        self.assertEqual(client.calls[0][1]["filters"], {"TIME_PERIOD": ["2015"]})
+        self.assertIn("For TIME_PERIOD use start() and end()", str(error.exception))
 
     def test_request_and_service_failures(self) -> None:
         from py_xcore import ServiceBadRequestError, ServiceError, UnknownCodeError
@@ -611,23 +813,25 @@ class DownloadTests(unittest.TestCase):
 
     def test_query_names_all_options(self):
         self.assert_refused(None, "", "py-xcore refused the request before sending it. "
-                            "Check agency(), dataflow(), key() and start().")
+                            "Check agency(), dataflow(), key() or filters(), start() and end(). "
+                            "Names must match exactly, including capital letters. "
+                            "For TIME_PERIOD use start() and end().")
 
     def test_structure_404(self):
         self.assert_refused(404, "structure", "Data360 has no dataset DF_WDI_POPULATION in agency WB.DEC.")
 
     def test_data_404(self):
-        self.assert_refused(404, "data", "The service found nothing for this request. Check key() and start().")
+        self.assert_refused(404, "data", "The service found nothing for this request. Check key() or filters(), start() and end().")
 
     def test_structure_400(self):
         self.assert_refused(400, "structure", "The service did not accept the request. Check agency() and dataflow().")
 
     def test_structure_in_start_is_still_a_data_request(self):
         self.assert_refused(400, "data/flow?c[TIME_PERIOD]=ge:2015/structure/",
-                            "The service did not accept the request. Check key() and start().")
+                            "The service did not accept the request. Check key() or filters(), start() and end().")
 
     def test_data_400(self):
-        self.assert_refused(400, "data", "The service did not accept the request. Check key() and start().")
+        self.assert_refused(400, "data", "The service did not accept the request. Check key() or filters(), start() and end().")
 
     def test_unreadable_and_unclassified_answers(self):
         from py_xcore import PyXcoreError, ServiceError
@@ -705,12 +909,12 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(result["pyxcore_url"], "x=a b")
         self.assertEqual((result["table_rows"], result["table_columns"]), ("2", "3"))
         self.assertEqual([result[f"name_{i}"] for i in (1, 2, 3)], ["class", "NULL", "_se"])
-        self.assertEqual([result[f"width_{i}"] for i in (1, 2, 3)], ["3", "2045", "3"])
+        self.assertEqual([result[f"type_{i}"] for i in (1, 2, 3)], ["str3", "str2045", "str3"])
         frame = pd.read_stata(self.data, convert_categoricals=False)
         self.assertEqual(list(frame.columns), ["v1", "v2", "v3"])
         self.assertEqual(frame.values.tolist(), self.client.data.values.tolist())
         self.assertEqual(self.client.calls, [((options["agency"], options["dataflow"]),
-                                             dict(key=options["key"], start_period="2015"))])
+                                             dict(key=options["key"], filters=None, start_period="2015", end_period=None))])
         self.assertEqual(self.message.read_text(), "")
 
     def test_failed_setup_prevents_download(self):
@@ -725,11 +929,13 @@ class ProgramTests(unittest.TestCase):
             self.run_get("no_data")
         read.assert_not_called()
         self.assertIn("Data360 has no data", self.message.read_text())
+        for option in ("key()", "filters()", "start()", "end()"):
+            self.assertIn(option, self.message.read_text())
 
     def test_bad_column_counts(self):
         for n in (0, 32768):
             with self.subTest(n=n), self.assertRaises(handoff.GetFailure) as caught:
-                handoff.check_table(handoff.Table(["a"] * n, [], 1))
+                handoff.check_table(handoff.Table(["a"] * n, [], 1, []), self.client.structure)
             self.assertEqual(caught.exception.reason, "column_count")
 
     def test_bad_tables_leave_no_data_file(self):
@@ -740,11 +946,76 @@ class ProgramTests(unittest.TestCase):
         self.assertFalse(self.data.exists())
         self.assertIn("32,767", self.message.read_text())
 
-    def test_missing_is_refused_before_writing(self):
-        self.client.data = text_data(["CODE", "NOTE"], [["a", None]])
+    def test_writer_sets_dtypes_before_export(self):
+        self.client.structure = schema(measures=["D"], dimensions=["TIME_PERIOD"])
+        self.client.data = text_data(["D", "TIME_PERIOD", "CODE"], [["1", "2020", "01"], ["", None, None]])
+        with patch("pandas.DataFrame.to_stata", autospec=True) as write:
+            self.run_get()
+        table = write.call_args.args[0]
+        self.assertEqual(list(map(str, table.dtypes)), ["float64", "Int16", "object"])
+        self.assertEqual(table.v3.tolist(), ["01", ""])
+
+    def test_exact_types_and_gaps_in_the_file(self):
+        import pandas as pd
+
+        self.client.structure = schema(measures=["D", "F", "GAP", "BLANK", "N", "BIG"],
+                                       dimensions=["TIME_PERIOD"], attributes=["CODE"])
+        self.client.data = pd.DataFrame({
+            "CODE": arrow(["0001", None, "602"]), "F": arrow([.5009, math.nan, None], "float32"),
+            "D": arrow(["8045311447", "", "3.82179661706625"]),
+            "TIME_PERIOD": arrow(["2015", "2020", None]), "N": arrow([2**53 + 2, None, 0], "int64"),
+            "GAP": arrow([None, math.nan, None], "float64"), "BLANK": arrow([None, "", None]),
+            "BIG": arrow([.5, -2.0**127, None], "float32"),
+        })
+        result = self.run_get()
+        self.assertEqual(result["text_measures"], "")
+        self.assertEqual(set(result), {"status", "failure", "python_version", "pyxcore_version",
+                                       "pyxcore_commit", "pyxcore_url", "warning", "note",
+                                       "table_rows", "table_columns", "text_measures",
+                                       *(f"{key}_{i}" for key in ("name", "type") for i in range(1, 9))})
+        self.assertEqual(self.message.read_text(), "")
+        self.assertEqual([result[f"name_{i}"] for i in range(1, 9)], list(self.client.data))
+        self.assertEqual([result[f"type_{i}"] for i in range(1, 9)],
+                         ["str4", "float", "double", "int", "double", "double", "str1", "double"])
+        frame = pd.read_stata(self.data)
+        self.assertEqual(frame.v1.tolist(), ["0001", "", "602"])
+        self.assertEqual(frame.v7.tolist(), [""] * 3)
+        self.assertEqual(frame.v2.dtype, "float32")
+        self.assertEqual(frame.v2[0], 0.5008999705314636)
+        self.assertTrue(frame.v2[1:].isna().all())
+        self.assertEqual(frame.v3.dtype, "float64")
+        self.assertEqual(frame.v3.dropna().tolist(), [8045311447, 3.82179661706625])
+        self.assertTrue(pd.isna(frame.v3[1]))
+        self.assertEqual(frame.v4.dropna().tolist(), [2015, 2020])
+        self.assertTrue(pd.isna(frame.v4[2]))
+        self.assertEqual(frame.v5.dtype, "float64")
+        self.assertEqual(frame.v5.dropna().tolist(), [2**53 + 2, 0])
+        self.assertTrue(frame.v6.isna().all())
+        self.assertEqual(frame.v8.dtype, "float64")
+        self.assertEqual(frame.v8.dropna().tolist(), [.5, -2.0**127])
+
+    def test_notes_in_table_order_show_only_first_bad_value(self):
+        import pandas as pd
+
+        self.client.structure = schema(measures=["A", "B", "C", "EMPTY"])
+        self.client.data = text_data(["B", "C", "EMPTY", "A"],
+                                     [["01", "3", "", None], ["{x}\ny", None, "", " "],
+                                      ["later", "5", None, "<0.1"]])
+        result = self.run_get()
+        self.assertEqual(result["text_measures"], "B A")
+        self.assertEqual(self.message.read_text().splitlines(), [
+            r'  Note: B stayed text because "{c -(}x{c )-}\ny" is not a safe number.',
+            '  Note: A stayed text because " " is not a safe number.',
+        ])
+        frame = pd.read_stata(self.data)
+        self.assertEqual(frame.v1.tolist(), ["01", "{x}\ny", "later"])
+        self.assertEqual(frame.v4.tolist(), ["", " ", "<0.1"])
+
+    def test_missing_structure_leaves_no_file(self):
+        self.client.data = text_data(["CODE"], [["01"]])
+        self.client.structure = None
         self.run_get("transfer_failed")
         self.assertFalse(self.data.exists())
-        self.assertIn("missing", self.message.read_text())
 
     def test_failed_download(self):
         from py_xcore import ServiceUnavailableError
@@ -788,6 +1059,15 @@ class ProgramTests(unittest.TestCase):
                 handoff.main(self.argv)
         self.factory.assert_not_called()
         self.assertFalse(self.result.exists())
+
+    def test_request_order_and_filter_end_values(self):
+        options = dict(REQUEST, key="", filters="C=01 02", end="2020")
+        self.assertEqual(tuple(options), handoff.OPTIONS)
+        write_request(self.request, {**TESTED, **options})
+        self.client.data = text_data(["CODE"], [["01"]])
+        self.run_get()
+        self.assertEqual(self.client.calls[0][1], dict(key=None, filters={"C": ["01", "02"]},
+                                                      start_period="2015", end_period="2020"))
 
     @unittest.skipUnless(Path("/dev/fd").is_dir(), "needs a list of open files")
     def test_result_appears_only_after_data_and_messages_are_closed(self):
