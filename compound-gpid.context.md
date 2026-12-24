@@ -8,9 +8,9 @@ Additional context for Kilo and Compound GPID. This file is shared with the team
 ## Domain Rules
 <!-- Project-specific rules that Kilo should always follow -->
 - Only py-xcore contacts Data360; stdata360 passes values through and holds no Data360 rule.
-- stdata360 never changes the user's permanent Python setting (never `python set exec ..., permanently`); it switches to its private Python for the session only.
-- Tested combination (v0.3.0): Python 3.13.13 with py-xcore 0.9.0 from the release zip (commit `0c43e68`) and the library versions in its release's `constraints.txt`. The supported Python range is 3.11 to 3.14.
-- After `stdata360 setup`, messages always say: restart Stata, then `stdata360 check`. Commands in messages use SMCL: `{stata ...}` when they work right away, `{cmd:...}` otherwise.
+- In version 0.4.0, `check` and `get` run py-xcore as a separate program. They use the private Python when setup has completed it. Otherwise they use the Python that Stata is set to. They leave Stata's own Python and its settings alone.
+- Tested combination: Python 3.13.13, or Python 3.13.14 installed by setup with uv 0.12.0, and py-xcore 0.9.0 from the release zip (commit `0c43e68`) with the library versions in its release's `constraints.txt`. The supported Python range is 3.11 to 3.14.
+- After `stdata360 setup` succeeds, type `stdata360 check` in the same session. Commands in messages use SMCL, Stata's display codes. Use `{stata ...}` for clickable commands and `{cmd:...}` for commands shown as text.
 
 ## Work in Progress
 <!-- Modules, features, or migrations currently underway -->

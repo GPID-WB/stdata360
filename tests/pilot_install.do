@@ -162,12 +162,13 @@ local code_setup_failed 8369
 local code_python_other_started 8370
 local code_request_refused 8371
 local code_no_data 8372
+local code_program_failed 8373
 foreach failure in syntax frame_exists python_unavailable python_unsupported ///
     handoff_unavailable pyxcore_missing pyxcore_untested download_failed ///
-    transfer_failed setup_unavailable setup_failed python_other_started request_refused no_data {
+    transfer_failed setup_unavailable setup_failed python_other_started request_refused no_data program_failed {
     pilot_assert_message `"`help_text'"' "`code_`failure'' `failure'"
 }
-pilot_assert_message `"`help_text'"' "7102"
+pilot_assert_message `"`help_text'"' "a separate Python program"
 pilot_assert_message `"`help_text'"' "2045"
 
 // The pilot notice, the tested versions and the not-verified list.
@@ -176,7 +177,8 @@ foreach phrase in "not a release" "test service" "StataNow 19.5 MP" ///
     "Python 3.13.14" "uv 0.12.0" "0c43e68" "Setting up Python" ///
     "~/.local/share/stdata360" "270 MB" "already set up" "setup.log" ///
     "If setup is not available or fails" "source_unknown" "source_differs" ///
-    "r(pyxcore_url)" "r(restart_needed)" "delete the folder" "for this Stata session only" ///
+    "r(pyxcore_url)" "r(restart_needed)" "delete the folder" "r(switched)" ///
+    "Version 0.4.0 no longer returns those results" ///
     "Not verified" "Stata 16, 17, 18" "other than MP" "Windows and Linux" ///
     "Python 3.11, 3.12 and 3.14" "Anaconda" "production service" "Break" ///
     "Open decisions" "placeholder" "GPID-WB/stdata360" {

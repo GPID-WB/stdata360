@@ -11,7 +11,7 @@ assert inlist("`pilot_scenario'", "tested", "python_first", "source_warning")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
-local expected_command "0.3.0"
+local expected_command "0.4.0"
 local expected_pyxcore "0.9.0"
 local expected_commit "0c43e68c18578df5fde3b866a4aa9dc46110d86b"
 local expected_url "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip"
@@ -30,20 +30,13 @@ if "`pilot_scenario'" == "python_first" {
     assert _rc == 601
 }
 net install stdata360, from(`"`pilot_source'"')
-pilot_assert_installed, plus(`"`pilot_plus'"') nopython
-if "`pilot_scenario'" == "python_first" {
-    // This Python does not find the new file by itself, so the scenario is
-    // real: the check must refresh Python's file cache to pass.
-    capture python: import stdata360_handoff
-    assert _rc == 7102
-}
-
+pilot_assert_installed, plus(`"`pilot_plus'"')
 // What Stata itself says about its Python, read before the check runs.
 quietly python query
 local query_version `r(version)'
-local query_exec `"`r(execpath)'"'
+local query_exec `"`pilot_home'/python/bin/python"'
 local started_before = r(initialized)
-assert `"`query_exec'"' == `"`pilot_tested_python'"'
+assert `"`r(execpath)'"' == `"`pilot_tested_python'"'
 // Outside python_first, the check below is the first use of Python.
 assert `started_before' == ("`pilot_scenario'" == "python_first")
 
@@ -58,6 +51,7 @@ frame pilot_other {
 
 // ---- 2. The check passes and returns the versions ----
 pilot_state before
+pilot_child check
 pilot_capture `"`message'"' stdata360 check
 foreach name in rc version stata_version python_version python_exec ///
     pyxcore_version pyxcore_commit pyxcore_url endpoint warning note {
@@ -84,6 +78,9 @@ pilot_assert_message `"`message'"' "`expected_endpoint'"
 pilot_assert_message `"`message'"' "The setup is ready"
 
 // The check takes no arguments and no options, and a subcommand is needed.
+pilot_capture `"`message'"' stdata360 {bf:unknown}
+assert r(rc) == 198
+pilot_assert_message `"`message'"' "{bf:unknown}"
 capture noisily stdata360 check, verbose
 assert _rc == 198
 capture noisily stdata360 check now
@@ -91,6 +88,8 @@ assert _rc == 198
 capture noisily stdata360
 assert _rc == 198
 
+quietly python query
+assert r(initialized) == `started_before'
 // The version the check reports is the version of the running Python.
 python: import platform, sfi; sfi.Macro.setLocal("running_python", platform.python_version())
 assert "`got_python_version'" == "`running_python'"
@@ -99,21 +98,16 @@ assert "`got_python_version'" == "`running_python'"
 pilot_assert_installed, plus(`"`pilot_plus'"')
 
 // ---- 3. The check creates no client and makes no network call ----
-do `"`pilot_tests'/pilot_common.do"' python
-python: _pilot_set_guards()
 pilot_state guarded
+pilot_child check
 pilot_capture `"`message'"' stdata360 check
 assert r(rc) == 0
-pilot_assert_no_client
 pilot_assert_state guarded
 
 if "`pilot_scenario'" == "source_warning" {
     // Simulate a different installation without changing the tested Python.
-    python: import stdata360_handoff
-    python: _pilot_reader = stdata360_handoff.read_pyxcore_install
-
     // Neither an address nor a commit recorded.
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.9.0", "", "")
+    pilot_child unknown
     pilot_capture `"`message'"' stdata360 check
     assert r(rc) == 0
     assert "`r(warning)'" == "source_unknown"
@@ -128,7 +122,7 @@ if "`pilot_scenario'" == "source_warning" {
 
     // Another commit.
     local other_commit "0000000000000000000000000000000000000000"
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.9.0", "0000000000000000000000000000000000000000", "")
+    pilot_child commit
     pilot_capture `"`message'"' stdata360 check
     assert r(rc) == 0
     assert "`r(warning)'" == "source_differs"
@@ -138,8 +132,8 @@ if "`pilot_scenario'" == "source_warning" {
     pilot_assert_message `"`message'"' "`expected_commit'"
 
     // Another archive address.
-    local other_url "https://example.org/py-xcore-0.9.0.zip"
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.9.0", "", "https://example.org/py-xcore-0.9.0.zip")
+    local other_url "https://example.org/{bf:source}/py-xcore-0.9.0.zip"
+    pilot_child archive
     pilot_capture `"`message'"' stdata360 check
     assert r(rc) == 0
     assert "`r(warning)'" == "source_differs"
@@ -148,7 +142,7 @@ if "`pilot_scenario'" == "source_warning" {
     pilot_assert_message `"`message'"' "The tested source is `expected_url'"
 
     // The tested commit, from a git install: accepted with no warning.
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.9.0", "0c43e68c18578df5fde3b866a4aa9dc46110d86b", "")
+    pilot_child tested_commit
     pilot_capture `"`message'"' stdata360 check
     assert r(rc) == 0
     assert "`r(warning)'" == ""
@@ -158,12 +152,8 @@ if "`pilot_scenario'" == "source_warning" {
     scalar `text' = fileread(`"`message'"')
     assert strpos(`text', "Warning") == 0
 
-    python: stdata360_handoff.read_pyxcore_install = _pilot_reader
-    pilot_assert_no_client
     pilot_assert_state guarded
 }
 
-// The guards can see a client and a network call when there is one.
-python: _pilot_prove_guards()
 
 pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')

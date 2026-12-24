@@ -40,6 +40,10 @@ constraints=${7:-}
 PATH=${STDATA360_SETUP_PATH:-/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:${HOME:-/nonexistent}/.local/bin:${HOME:-/nonexistent}/.cargo/bin}
 export PATH
 
+# On macOS these two can point a Python at another one's libraries, even with -I.
+# Setup would then judge a good private Python as broken and rebuild it.
+unset __PYVENV_LAUNCHER__ PYTHONEXECUTABLE
+
 log=""
 locked=0
 uv=""

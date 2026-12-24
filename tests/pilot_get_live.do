@@ -11,7 +11,7 @@ assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 confirm file `"`pilot_reference'"'
 
 // What the test expects, written here independently of the package files.
-local expected_command "0.3.0"
+local expected_command "0.4.0"
 local expected_pyxcore "0.9.0"
 local expected_endpoint "https://idpms-qa.worldbank.org/disseminate/sdmx"
 local code_frame_exists 110
@@ -21,9 +21,6 @@ tempfile frame_numbers
 
 net install stdata360, from(`"`pilot_source'"')
 pilot_assert_installed, plus(`"`pilot_plus'"')
-// The guards are defined now and switched on only after the live download.
-do `"`pilot_tests'/pilot_common.do"' python
-
 python:
 import json
 import sys
@@ -146,11 +143,13 @@ pilot_assert_message `"`message'"' "Data360 has no data for this request."
 pilot_assert_state downloaded
 
 // ---- 5. A second get into the same frame is refused without a request ----
-python: _pilot_set_guards()
+// Enable the guarded child only now. A launch without a ticket fails the run.
+tempname ready
+file open `ready' using `"`pilot_home'/python/stdata360-ready"', write text
+file close `ready'
 pilot_capture `"`message'"' stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) frame(kenya)
 assert r(rc) == `code_frame_exists'
 pilot_assert_message `"`message'"' "frame kenya already exists"
-pilot_assert_no_client
 
 // ---- 6. Everything else is as it was ----
 frame drop kenya

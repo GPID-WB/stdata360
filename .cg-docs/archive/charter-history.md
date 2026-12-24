@@ -2,6 +2,12 @@
 
 Text replaced in `compound-gpid.md`, newest first.
 
+## 2026-12-23: Current Focus (step 2 of the roadmap)
+
+Previous `last-reviewed`: 2026-12-23
+
+> Step 1 of the roadmap approved on 23 Dec 2026 (ClickUp 1gar0bkq2jg): use py-xcore 0.9.0 with its tested libraries and give clear messages for a wrong request, no data, and a service failure. Follow `.cg-docs/plans/2026-12-23-py-xcore-090-clear-messages.md`. Step 2 will run py-xcore as a separate program (ClickUp 1gar0bkq2jh).
+
 ## 2026-12-23: Current Focus (after approval of the roadmap)
 
 Previous `last-reviewed`: 2026-12-08

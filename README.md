@@ -1,16 +1,16 @@
 # stdata360
 
-`stdata360` is a Stata package in development for downloading data from the World Bank's Data360 platform. Stata calls a separate Python package that handles requests to Data360.
+`stdata360` is a Stata package in development for downloading data from the World Bank's Data360 platform. It runs the Python library `py-xcore` in a separate program. Only `py-xcore` contacts Data360.
 
 ## What this pilot is
 
-This is pilot version 0.3.0, for colleagues to try. It is not a release. It has three commands:
+This is pilot version 0.4.0, for colleagues to try. It is not a release. It has three commands:
 
 - `stdata360 setup` (Mac only, for now) prepares a private Python with the tested `py-xcore`, in a folder of its own. After it, you never set up Python yourself.
-- `stdata360 check` looks at your setup: Stata, the Python that Stata uses, and the Python library `py-xcore` (reusable Python code that you install into that Python). It contacts no service.
+- `stdata360 check` reports the Stata version, the Python it ran, and the version of `py-xcore` (reusable Python code installed in that Python). It contacts no service.
 - `stdata360 get` downloads one table from Data360 into a new frame. A frame is a separate table in Stata memory. It sits beside the data you already have open and does not replace them.
 
-The pilot runs only with `py-xcore` 0.9.0 and only against the Data360 test service, `https://idpms-qa.worldbank.org/disseminate/sdmx`. A test service is a version of the service kept for trials. It is not the production service that the public uses. Only `py-xcore` contacts Data360; Stata never does. `stdata360 setup` installs only into its own folder, `~/.local/share/stdata360` (it also uses two short-lived files in Stata's temporary folder); `stdata360` never changes your permanent Python setting or your Terminal settings. You need access to the test service.
+The pilot runs only with `py-xcore` 0.9.0 and only against the Data360 test service, `https://idpms-qa.worldbank.org/disseminate/sdmx`. A test service is a version of the service kept for trials. It is not the production service that the public uses. `stdata360 setup` installs only into its own folder, `~/.local/share/stdata360` (it also uses two short-lived files in Stata's temporary folder); `stdata360` never changes your permanent Python setting or your Terminal settings. You need access to the test service.
 
 **What to expect.** This version follows `py-xcore`, which is still in development. When the library becomes stable, `stdata360` will change too: its commands, options, stored results and the layout of the frame may all change, and do-files written for this version may need changes. After each update, read `help stdata360` again. What you can rely on now is `stdata360 check` and the Kenya example. Kenya is the only tested download that returns data. Please tell us what you try and what fails: see [If something fails](#if-something-fails).
 
@@ -28,7 +28,7 @@ Or install from GitHub:
 net install stdata360, from("https://raw.githubusercontent.com/GPID-WB/stdata360/main")
 ```
 
-`net install` copies three files into Stata's folder for added commands: the command, the help file, and a small Python file that passes data between Stata and `py-xcore`. The setup script travels inside the command. To install a newer version over an older one, add `replace` to the same command, then restart Stata. Do not run the package with Stata's working folder set to the repository: Stata would then use the files there instead of the installed ones.
+`net install` copies three files into Stata's folder for added commands: the command, the help file, and the separate Python program. The setup script travels inside the command. To install a newer version over an older one, add `replace` to the same command. You can continue in the same Stata session. Do not run the package with Stata's working folder set to the repository: Stata would then use the files there instead of the installed ones.
 
 To remove the package:
 
@@ -38,9 +38,13 @@ ado uninstall stdata360
 
 The full help is in Stata: `help stdata360`.
 
-## Setup
+### Updating from 0.3.0
 
-If you just updated from 0.2.0 on a Mac, restart Stata, type `stdata360 setup`, restart Stata again, then type `stdata360 check`.
+Install the package again with `replace`, then type `stdata360 check` in the same session. Version 0.4.0 uses the private Python completed by the earlier setup, so you can skip setup if your check passes. If a do-file uses `r(switched)` or `r(restart_needed)`, delete those lines. Version 0.4.0 no longer returns those results.
+
+If you set up Python by hand: the separate program ignores two settings that add folders where Python looks for libraries: `PYTHONPATH` and Stata's `python set userpath`. Install `py-xcore` in the Python itself, or use `stdata360 setup`.
+
+## Setup
 
 On a Mac, type in Stata:
 
@@ -48,7 +52,7 @@ On a Mac, type in Stata:
 stdata360 setup
 ```
 
-Then restart Stata and type:
+Then type in the same session:
 
 ``` stata
 stdata360 check
@@ -69,7 +73,9 @@ What `stdata360 setup` does:
 - To use another folder, set the environment setting `STDATA360_HOME` to its full path (one that starts with `/`) before you start Stata. Use a folder for stdata360 only: setup deletes nothing it did not make, and stops if that folder holds a `python` or `cache` folder of yours.
 - To undo it, delete the folder `~/.local/share/stdata360`.
 
-After setup, `stdata360 check` and `stdata360 get` switch Stata to the private Python by themselves, for the session only, and say so. Stata can switch Python only before Python starts in a session. If Python has already started with another Python, they stop with code 8370: restart Stata and type the command again. Setup always ends by asking you to restart Stata before `stdata360 check`, so the steps are the same every time; the restart is required only if Python had already started in the session. Setup never rebuilds a Python that Stata is using: if Stata already uses the private Python, it stops with code 8370 and changes nothing.
+`stdata360 check` and `stdata360 get` use the private Python when setup has completed it. Otherwise they use the Python that Stata is set to. Both run it as a separate program and leave Stata's own Python alone. They work even when Python is already running inside Stata, including in the Stata MCP, the Stata connection of VS Code and Positron.
+
+If Stata is already running the private Python itself, `stdata360 setup` stops with code 8370 to avoid rebuilding a Python in use. Restart Stata, then type `stdata360 setup`.
 
 If setup cannot install `uv`, it shows one line to type in Terminal, `curl -LsSf https://astral.sh/uv/install.sh | sh`, and asks you to type `stdata360 setup` again. This line is `uv`'s standard installer: it puts `uv` in its usual place and may add a line to your Terminal startup file. Setup itself does not.
 
@@ -91,16 +97,16 @@ Set up Python by hand, once:
    uv pip install --python "/full/path/to/new-folder/bin/python" 'py-xcore @ https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip' -c https://github.com/tonyfujs/py-xcore/releases/download/v0.9.0/constraints.txt
    ```
 
-   The first address is the zip file of `py-xcore`'s release 0.9.0 on GitHub. The address after `-c` gives `uv` the list of tested library versions.
+   The first address is the zip file of `py-xcore`'s release 0.9.0 on GitHub. The address after `-c` gives `uv` the list of tested library versions. The separate program ignores two settings that add folders where Python looks for libraries: `PYTHONPATH` and Stata's `python set userpath`. Install `py-xcore` in the Python itself, or use `stdata360 setup`.
 
-3. Start a new Stata session, point Stata to that Python, and check the setup:
+3. Point Stata to that Python and check the setup:
 
    ``` stata
    python set exec "/full/path/to/new-folder/bin/python"
    stdata360 check
    ```
 
-   Add `, permanently` to the first line if Stata should remember the choice; otherwise type that line again in each new session. Stata cannot switch Python once Python has started in a session, so do this in a new session. When the report ends with "The setup is ready", you can download. If something is missing, `stdata360 check` says what it found, what is needed, and the exact command to type next. On a Mac, a complete private Python from `stdata360 setup` takes precedence; delete its folder to use your own Python.
+   Add `, permanently` to the first line if Stata should remember the choice. Otherwise, type that line again in each new session. If Python has already started and you need to change the one Stata is set to, restart Stata before typing `python set exec`. When the report ends with "The setup is ready", you can download. If something is missing, `stdata360 check` says what it found, what is needed, and the exact command to type next. On a Mac, a complete private Python from `stdata360 setup` takes precedence; delete its folder to use your own Python.
 
 The Windows commands and paths in this file have not been run on Windows.
 
@@ -110,7 +116,7 @@ The Windows commands and paths in this file have not been run on Windows.
 stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) frame(kenya)
 ```
 
-This downloads Kenya's total population, yearly, from 2015, into a new frame named `kenya`. All five options are required, and there are no others.
+This downloads Kenya's total population, yearly, from 2015, into a new frame named `kenya`. All five options are required, and there are no others. The separate program writes a temporary Stata data file (`.dta`). Stata reads it into the frame and deletes the file at the end. The new frame has no file name and is marked as unsaved.
 
 You stay in your current frame. To look at the result, type `frame kenya: list TIME_PERIOD OBS_VALUE in 1/5`, or move to the new frame with `frame change kenya`.
 
@@ -122,35 +128,36 @@ frame kenya: destring TIME_PERIOD OBS_VALUE, replace
 
 On 3 December 2026 the test service returned 36 rows and 12 columns for this query: `REF_AREA`, `INDICATOR`, `SEX`, `AGE`, `URBANIZATION`, `UNIT_MEASURE`, `FREQ`, `TIME_PERIOD`, `OBS_VALUE`, `UNIT_MULT`, `OBS_STATUS` and `DECIMALS`. The data can change, so do not count on these numbers.
 
-`stdata360 get` never overwrites a frame. To run it again, first drop the frame from another frame: `frame drop kenya`. Both commands store their results in `r()`; `help stdata360` lists them.
+`stdata360 get` never overwrites a frame. To run it again, first drop the frame from another frame: `frame drop kenya`. All three commands store their results in `r()`. See `help stdata360` for the list.
 
 ## If something fails
 
-Each planned failure shows a message and stops with its own return code, the number Stata shows as `r(#)`. After any failure nothing is left behind: no new frame, and your data, frames and settings are as before (except a switch to the private Python, which stays for the session). A failed `stdata360 setup` can also leave a partly built folder `~/.local/share/stdata360` and its `setup.log`. A partly built Python is never used; type `stdata360 setup` again to rebuild it, or delete the folder.
+Each planned failure shows a message and stops with its own return code, the number Stata shows as `r(#)`. After a failed `check` or `get`, there is no new frame and your data, frames and settings are as before. A failed `stdata360 setup` can leave a partly built folder `~/.local/share/stdata360` and its `setup.log`. The commands skip a partly built Python. Type `stdata360 setup` again to rebuild it, or delete the folder.
 
 | Code | Name | Meaning |
 |------|------|---------|
 | 198 | `syntax` | A subcommand or option is missing or not valid, `setup` or `check` got a word or an option, a word comes before the comma, a value is longer than 5,000 bytes (a letter with an accent takes two or more), or the frame name is not a valid Stata name or starts with two underscores. |
 | 110 | `frame_exists` | The frame already exists. Nothing is downloaded. |
 | 8361 | `python_unavailable` | Stata finds no Python. |
-| 8362 | `python_unsupported` | The Python that Stata uses is not 3.11 to 3.14. |
-| 8363 | `handoff_unavailable` | The package's own Python file cannot be loaded, or is from another version. Install again with `replace` and restart Stata. |
-| 8364 | `pyxcore_missing` | `py-xcore` is not installed in the Python that Stata uses. |
+| 8362 | `python_unsupported` | The Python that Stata is set to is outside 3.11 to 3.14. |
+| 8363 | `handoff_unavailable` | The package's own Python file is missing, unreadable or from another version. Install again with `replace`, then type `stdata360 check`. |
+| 8364 | `pyxcore_missing` | The selected Python could not load `py-xcore`. |
 | 8365 | `pyxcore_untested` | `py-xcore` is installed but is not version 0.9.0. |
 | 8366 | `download_failed` | The download failed. Your request may be fine. Try again later. If the service could not be reached, check your internet connection. The message also shows what `py-xcore` reported. |
-| 8367 | `transfer_failed` | The table could not be copied exactly: a column that is not text, a missing cell, a text longer than 2045 bytes, a text with a NUL character (an invisible character with code 0), a column name that is not valid, reserved by Stata (such as `_all`) or repeated, row labels that are not plain row numbers, or a copy that failed or came out incomplete. |
+| 8367 | `transfer_failed` | The table could not be copied exactly. Causes include numbers or missing cells, text longer than 2,045 bytes, text with a NUL character (an invisible character with code 0), invalid or repeated column names, row labels other than plain row numbers, and a copy that failed or came out incomplete. This code also covers tables with rows but no columns, or with more than 32,767 columns. |
 | 8368 | `setup_unavailable` | `stdata360 setup` runs on a Mac only, for now. The message shows the steps by hand. |
 | 8369 | `setup_failed` | `stdata360 setup` could not finish: `uv` could not be installed (the message shows the line to type in Terminal), an install step failed (the message names it), the folder name holds a character setup cannot use or is not a full path, another setup is running in the same folder, the folder holds a `python` or `cache` folder that setup did not make, or Stata cannot find your home folder or write a temporary file. Details are in `setup.log`. |
-| 8370 | `python_other_started` | Python has already started in this Stata session, so Stata cannot switch Python now. Restart Stata and type the command again. Nothing was changed. |
+| 8370 | `python_other_started` | `setup` only. Stata is using the private Python that setup would rebuild. Restart Stata, then type `stdata360 setup`. |
 | 8371 | `request_refused` | A code, key, dataset, agency or start period may be wrong. The message points to the part to check and shows what `py-xcore` reported. Codes must match exactly, including capital letters. This case used code 8366 before. |
 | 8372 | `no_data` | Data360 has no data for this valid request. Try other years in `start()` or another `key()`. No frame is created. |
-| 7102 | (none) | Stata's own code for an unexpected Python error. This is a defect: please report it. |
+| 8373 | `program_failed` | The separate Python program did not return a usable result. The message shows the last lines the program wrote, if available. |
 
-For codes 8361 to 8365 and 8368 to 8370, the message gives the exact command to type next; on a Mac, it starts with `stdata360 setup`. Report problems as an issue in [GPID-WB/stdata360](https://github.com/GPID-WB/stdata360/issues). Include the command, the full message, and the report from `stdata360 check`. Do not include passwords or access tokens.
+For codes 8361 to 8365 and 8368 to 8370, the message gives the exact command to type next. On a Mac, the first suggestion for codes 8361, 8362, 8364 and 8365 is `stdata360 setup`. Report problems as an issue in [GPID-WB/stdata360](https://github.com/GPID-WB/stdata360/issues). Include the command, the full message, and the report from `stdata360 check`. Do not include passwords or access tokens.
 
 ## Pilot limits
 
 - Text columns only. A table with anything else is refused with code 8367. Nothing is renamed or converted.
+- Column names use plain letters, digits and underscores (`_`) only, up to 32 characters. The first character must be a plain letter or underscore. Stata's reserved names, such as `_all`, are also refused.
 - One tested query that returns data, the Kenya example. Other values are passed to the library as text, with no Stata macro in them run. As with any Stata option, spaces at the ends of a value and one pair of double quotes around it are removed first. Each value can hold at most 5,000 bytes; a plain letter takes one byte, a letter with an accent two or more.
 - No `stdata360 list`, no end period, no `replace` option, and no choice of service.
 - No metadata: the source, units and variable labels are not transferred.
@@ -164,12 +171,12 @@ Not verified:
 
 - Stata 16, 17, 18, and Stata 19 without the StataNow updates. Stata 16 is the stated minimum.
 - Stata editions other than MP.
-- Windows and Linux.
+- Windows and Linux. The Windows line that starts the separate Python program has been written and has yet to be run.
 - Python 3.11, 3.12 and 3.14. They are inside the supported range, but `stdata360` has not run with them.
 - `stdata360 setup` on an Intel Mac, and behind a proxy or a company network.
 - Python from Anaconda or from the operating system.
 - The production service, other datasets and other frequencies.
-- Pressing Break during a download.
+- Pressing Break in the Stata window during a download. The terminal test uses Ctrl-C.
 - Opening `help stdata360` in the Stata window.
 
 ## Open decisions
@@ -179,29 +186,30 @@ Two decisions are still open with the project team. For each one the pilot uses 
 1. The installable Python release. Partly settled: `py-xcore` now has public release tags, and `stdata360 setup` installs the zip of release 0.9.0 from `tonyfujs/py-xcore`. The library is not on PyPI. The library's own description names `WB-DECIS/py-xcore` as its home; which of the two is the release source is still open.
 2. The production service settings. Placeholder: the test service address only, with no option to change it.
 
-**Settled.** Stata uses separate codes for a refused request (8371), a valid request with no data (8372), and a service failure (8366). For errors from `py-xcore`, the message says what happened and includes the library's own text. An unexpected Python error keeps Stata's own code, 7102.
+**Settled.** Stata uses separate codes for a refused request (8371), a valid request with no data (8372), and a service failure (8366). For errors from `py-xcore`, the message says what happened and includes the library's own text. If the separate program leaves no usable result, Stata gives code 8373.
 
 ## Run the pilot checks
 
-This is for people who work on the package. The test runner `tests/run_pilot_checks.py` starts each check in a fresh Stata session in batch mode (Stata run from the terminal, with no windows). Each session starts outside the repository, installs the package into a throwaway folder, and changes no permanent Stata or Python setting. Each session also gets `STDATA360_HOME`, a folder inside the run folder, as stdata360's folder: your own private Python in `~/.local/share/stdata360` never affects a check and is never changed. Where a case needs a complete private Python without downloads, the runner builds one of links to the tested Python's environment; it never writes into that environment and checks after each case that it is intact. The one exception is the `regression` case: it reruns the earlier checks, which must start in the repository root, and then moves its log into the run folder. It needs the test environment `.venv` from the next section. From the project root:
+This is for people who work on the package. The test runner `tests/run_pilot_checks.py` starts fresh Stata sessions, usually in batch mode (Stata run from the terminal, with no windows). The `hosted` case starts Stata inside another Python, as the Stata MCP does. Each pilot session starts outside the repository, installs the package into a throwaway folder, and changes no permanent Stata or Python setting. Each session also gets `STDATA360_HOME`, a folder inside the run folder, as stdata360's folder: your own private Python in `~/.local/share/stdata360` never affects a check and is never changed. Where a case needs a complete private Python without downloads, the runner uses a stand-in linked to the tested Python's environment. It checks after each case that this environment is intact. The `regression` case reruns earlier checks from the repository root and writes its log in the run folder. It needs the test environment `.venv` from the next section. From the project root:
 
 ``` sh
 .venv/bin/python -B tests/run_pilot_checks.py --case all --stata "/Applications/StataNow/StataMP.app/Contents/MacOS/stata-mp" --python .venv/bin/python --bare-python "/path/to/python-without-py-xcore" --unsupported-python "/path/to/python-3.15" --run-dir "/path/to/new-run-folder"
 ```
 
-- `--case`: one or more of `install`, `check`, `guidance`, `get-offline`, `regression`, `setup-offline`, `switch`, `get-live`, `setup-live`, or `all`. `setup-offline` runs `stdata360 setup` from an installed copy with a stand-in `uv` (no downloads); `switch` checks the automatic switch to the private Python. `get-live` and `setup-live` need `--live`; `setup-live` downloads about 270 MB into the run folder.
+- `--case`: one or more of `install`, `check`, `guidance`, `get-offline`, `get-preserve`, `regression`, `setup-offline`, `sessions`, `hosted`, `get-live`, `setup-live`, or `all`. `get-offline` checks the returned table and failures with empty memory. `get-preserve` repeats the failures with data in memory and checks comparisons with a reference. `setup-offline` runs `stdata360 setup` from an installed copy with a stand-in `uv` (no downloads). `sessions` checks which Python is used under different Stata session settings. `get-live` and `setup-live` need `--live`. `setup-live` uses about 270 MB of disk space in the run folder.
 - `--stata`: the Stata program that runs in batch mode. The path above is an example for StataNow MP on macOS.
 - `--python`: the tested Python, with `py-xcore` 0.9.0 and its tested libraries. It must be the Python of a virtual environment, such as `.venv/bin/python`.
 - `--run-dir`: a new empty folder outside the repository. The runner refuses any other folder. Use a new folder for every run.
 - `--source`: the folder or web address to install from. The default is this repository.
-- `--bare-python` and `--unsupported-python`: a supported Python without `py-xcore`, and a Python outside 3.11 to 3.14. The `guidance` case needs both; `switch` needs the second. It also needs a Stata with no permanent Python setting (one saved with `python set exec ..., permanently`); otherwise it stops with the label `precondition_permanent_python_setting`.
+- `--bare-python` and `--unsupported-python`: a supported Python without `py-xcore`, and a Python outside 3.11 to 3.14. The `guidance` case needs both. The `sessions` case needs `--unsupported-python`. The example uses Python 3.15 for it.
+- `--old-python` optionally points to Python 3 below 3.11. Without it the runner reports that the lower limit was not tested.
 - `--live` and `--reference`: see below.
 
 The runner prints one line per check (`ok` or `NOT ok`) and a last line that starts with `RESULT:`. Trust these lines, not Stata: batch Stata reports success even when a do-file fails. The run folder keeps the logs, `results.json` and `environment.json`, which also records the versions of `py-xcore`, pysdmx, pandas, pyarrow, numpy and httpx in the tested Python. The `-B` stops Python from writing cache files into the repository.
 
 The setup script has two copies. `stdata360_setup.sh` is the reference copy: read it and edit it there. The command `stdata360.ado` holds the copy that users run, in the program `stdata360_setup_script`, because `net install` does not copy `.sh` files. After editing the reference copy, run `.venv/bin/python -B tests/setup_script_copy.py --update` to rewrite the copy in the command; a unit test fails while the two differ. The script must hold no backtick and no double quote followed by an apostrophe, which Stata would read as its own syntax. The unit tests in `tests/test_stdata360_setup.py` run the script with a stand-in `uv`; `STDATA360_SETUP_PATH` replaces the script's list of folders where it looks for `uv`.
 
-When you change the package, raise its version in all four places that hold it: the `*!` line of `stdata360.ado`, `HANDOFF_VERSION` in `stdata360_handoff.py`, the `*!` line of `stdata360.sthlp`, and the description in `stdata360.pkg`. A unit test checks that the four agree. `stdata360 check` compares only these numbers, so it cannot tell two copies with the same number apart. Python also keeps the file it loaded until Stata closes, so restart Stata after every reinstall.
+When you change the package, raise its version in all four places that hold it: the `*!` line of `stdata360.ado`, `HANDOFF_VERSION` in `stdata360_handoff.py`, the `*!` line of `stdata360.sthlp`, and the description in `stdata360.pkg`. A unit test checks that the four agree. `stdata360 check` compares the version numbers of the command and the separate Python file, so it cannot tell two copies with the same number apart.
 
 The live case `get-live` contacts the test service. It runs only with `--live`, and it needs a fresh reference: make one with the reference command in the next section, within the hour before, in its own new folder outside the repository. Do not put it in the run folder, which must be empty when the runner starts. Then pass it with `--reference`:
 

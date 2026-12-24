@@ -3,53 +3,53 @@
   "updatedAt": "2026-12-23T00:00:00Z",
   "workflow": "/cg-work",
   "status": "completed",
-  "branch": "feat/py-xcore-090-clear-messages",
-  "plan": ".cg-docs/plans/2026-12-23-py-xcore-090-clear-messages.md",
-  "executionReport": ".cg-docs/work-reports/2026-12-23-py-xcore-090-clear-messages.md",
+  "branch": "feat/run-py-xcore-outside-stata",
+  "plan": ".cg-docs/plans/2026-12-23-run-py-xcore-outside-stata.md",
+  "executionReport": ".cg-docs/work-reports/2026-12-23-run-py-xcore-outside-stata.md",
   "currentPhase": null,
   "evidenceStatus": [
     {
       "id": "V1",
       "status": "passed",
-      "ref": "tests/test_stdata360_handoff.py (69 tests)"
+      "ref": "139 Python tests"
     },
     {
       "id": "V2",
       "status": "passed",
-      "ref": "tests/test_stdata360_setup.py (45 tests)"
+      "ref": "nine offline Stata cases"
     },
     {
       "id": "V3",
       "status": "passed",
-      "ref": "~/temp/stdata360-step1/coord-suite-1 (seven offline cases)"
+      "ref": "case hosted stops with 8370 on version 0.3.0"
     },
     {
       "id": "V4",
       "status": "passed",
-      "ref": "25 of 25 library versions match, in both Pythons built by the live setup"
+      "ref": "live Kenya equals the reference; live setup passed"
     },
     {
       "id": "V5",
       "status": "passed",
-      "ref": "~/temp/stdata360-step1/coord-suite-1/get-live"
+      "ref": "execution report: every deliberate error is caught"
     },
     {
       "id": "V6",
       "status": "passed",
-      "ref": "execution report: every deliberate change was caught"
+      "ref": "execution report: two independent reviews, no open finding"
     },
     {
       "id": "V7",
       "status": "pending",
-      "ref": "owner's test before the merge; recorded on the pull request"
+      "ref": "commit status local/pilot-checks on the pull request's final commit"
     },
     {
       "id": "V8",
       "status": "pending",
-      "ref": "commit status local/pilot-checks on the pull request's final commit"
+      "ref": "owner's test before the merge; recorded on the pull request"
     }
   ],
   "unresolvedDecisions": [],
   "artifactRefs": [],
-  "nextCommand": "/cg-plan step 2 of roadmap.json: run py-xcore as a separate program (ClickUp 1gar0bkq2jh)"
+  "nextCommand": "/cg-plan step 3 of roadmap.json: numeric values as numbers, and data chosen by name (ClickUp 1gar0bkq2jj, 1gar0bkq2jk)"
 }

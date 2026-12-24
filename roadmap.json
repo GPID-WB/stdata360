@@ -59,13 +59,13 @@
       "id": "functional-version-on-a-mac",
       "title": "Functional version on a Mac",
       "objective": "On a Mac, the owner can find a dataset, choose data by name and get numbers as numbers in a frame, in the Stata window and through the Stata MCP.",
-      "status": "planned",
+      "status": "in-progress",
       "features": [
         {
           "id": "run-py-xcore-as-a-separate-program",
           "title": "Step 2: run py-xcore as a separate program instead of inside Stata, so that stdata360 also works where Python has already started, such as the Stata MCP (ClickUp 1gar0bkq2jh)",
-          "status": "idea",
-          "plan": null
+          "status": "done",
+          "plan": ".cg-docs/plans/2026-12-23-run-py-xcore-outside-stata.md"
         },
         {
           "id": "numeric-values-arrive-as-numbers",

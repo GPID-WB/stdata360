@@ -1,17 +1,17 @@
-*! version 0.3.0  23dec2026
+*! version 0.4.0  23dec2026
 // stdata360: download World Bank Data360 data into Stata (pilot).
 //
 // Only the Python library py-xcore contacts Data360. This file owns the
 // command's options, the setup messages and the return codes. It never
 // changes the user's permanent Python setting. stdata360 setup (Mac) installs
 // a private Python with py-xcore into stdata360's own folder and nowhere else;
-// check and get then switch to that Python for the session only.
+// check and get run Python as a separate program.
 //
 // Layout of this file:
 //   1. stdata360               the command: sends each subcommand to its program
 //   2. stdata360_settings      the pilot placeholders, all in one place
 //   3. stdata360_fail          the return codes of planned failures, all in one place
-//   4. stdata360_check         the setup check, with the switch to the private Python
+//   4. stdata360_check         the setup check and separate Python program
 //   5. stdata360_setup         the private Python (Mac)
 //   6. stdata360_guidance      the setup messages
 //   7. stdata360_get           the download into a new frame
@@ -39,10 +39,12 @@ program define stdata360, rclass
         exit 198
     }
     else {
-        display as error `"stdata360: "`macval(subcommand)'" is not a subcommand. Type {stata stdata360 setup}, {stata stdata360 check} or {cmd:stdata360 get}."'
+        tempname word
+        mata: st_strscalar("`word'", st_local("subcommand"))
+        stdata360_text `word' subcommand
         exit 198
     }
-    return add
+    nobreak return add
 end
 
 * ---- 2. Pilot placeholders ---------------------------------------------------
@@ -55,7 +57,7 @@ program define stdata360_settings, rclass
     // *! line of stdata360.sthlp and in the description in stdata360.pkg.
     // A unit test checks all four. Change it whenever either this file or
     // stdata360_handoff.py changes: the setup check compares only the number.
-    return local version "0.3.0"
+    return local version "0.4.0"
     // Placeholder: installable Python release. The tested py-xcore for now:
     // release 0.9.0, installed from its release-tag zip. An install from the
     // zip records the zip's address; an install from git records the commit.
@@ -109,6 +111,7 @@ program define stdata360_fail
     local python_other_started 8370
     local request_refused     8371
     local no_data             8372
+    local program_failed      8373
     if "``failure''" == "" {
         display as error "stdata360: no return code is defined for `failure'."
         exit 197
@@ -118,11 +121,229 @@ end
 
 * ---- 4. stdata360 check ------------------------------------------------------
 // Reports the setup or says exactly what to fix. Contacts no service.
-// The guidance is shown as error text, so it also shows when another
-// subcommand runs this check quietly.
-// When stdata360 setup has made a complete private Python (its ready file
-// exists) and Python has not started yet, the check first switches Stata to
-// that Python, for this session only (never "permanently").
+// Choose a program without starting or changing Python inside Stata.
+program define stdata360_run, rclass
+    version 16
+    args mode request result message data log
+    stdata360_settings
+    local version "`r(version)'"
+    local python_min "`r(python_min)'"
+    local python_max "`r(python_max)'"
+    stdata360_private_python
+    local python_exec `"`r(exec)'"'
+    local started 0
+    if `"`python_exec'"' == "" {
+        capture python query
+        if _rc == 1 exit 1
+        if _rc == 111 {
+            stdata360_guidance python_unavailable
+            stdata360_fail python_unavailable
+        }
+        if _rc quietly python query
+        local python_version "`r(version)'"
+        local python_exec `"`r(execpath)'"'
+        local started = r(initialized)
+        stdata360_version_number `python_version'
+        local found = r(number)
+        stdata360_version_number `python_min'
+        local lowest = r(number)
+        stdata360_version_number `python_max'
+        if !inrange(`found', `lowest', r(number)) {
+            stdata360_guidance python_unsupported `"`python_version'"' `"`python_exec'"' `started'
+            stdata360_fail python_unsupported
+        }
+    }
+
+    // An older handoff can exit silently when run as a program.
+    capture findfile stdata360_handoff.py
+    if _rc == 1 exit 1
+    if !_rc {
+        local handoff `"`r(fn)'"'
+        local home : environment HOME
+        mata: st_local("handoff", substr(st_local("handoff"),1,2)=="~/" ? st_local("home")+substr(st_local("handoff"),2,.) : st_local("handoff"))
+    }
+    tempfile script
+    local windows = ("`c(os)'" == "Windows")
+    foreach path in python_exec handoff request result message data log script {
+        mata: st_local("unsafe", strofreal(any(strpos(st_local("`path'"), (char(34), char(36), char(96), char(10), char(13), char(`windows' ? 37 : 92))))))
+        if `unsafe' {
+            display as error "stdata360: the path for `path' contains a character that cannot be passed safely."
+            stdata360_program_failed
+        }
+    }
+    tempname fh
+    local matched 0
+    capture {
+        file open `fh' using "`handoff'", read text
+        file read `fh' line
+        while !r(eof) & !`matched' {
+            mata: st_local("matched", strofreal(st_local("line")=="HANDOFF_VERSION = "+char(34)+st_local("version")+char(34)))
+            if !`matched' file read `fh' line
+        }
+        file close `fh'
+    }
+    if _rc == 1 exit 1
+    if !`matched' {
+        stdata360_guidance handoff_unavailable
+        stdata360_fail handoff_unavailable
+    }
+
+    capture {
+        if !`windows' {
+            file open `fh' using "`script'", write text
+            // On macOS these can redirect Python even with -E.
+            file write `fh' "unset __PYVENV_LAUNCHER__ PYTHONEXECUTABLE" _n
+            file write `fh' `"exec "\$1" -E -P -B -X utf8 "\$2" "\$3" "\$4" "\$5" "\$6" "\$7" >"\$8" 2>&1"' _n
+            file close `fh'
+            shell /bin/sh "`script'" "`python_exec'" "`handoff'" "`mode'" "`request'" "`result'" "`message'" "`data'" "`log'"
+        }
+        else {
+            shell "`python_exec'" -E -P -B -X utf8 "`handoff'" "`mode'" "`request'" "`result'" "`message'" "`data'" >"`log'" 2>&1
+        }
+    }
+    if _rc == 1 exit 1
+    if _rc stdata360_program_failed "`log'"
+    return local python_exec : copy local python_exec
+    return scalar started = `started'
+end
+
+// Read only the agreed keys. Never expand text from the file as Stata code.
+program define stdata360_result, rclass
+    version 16
+    args fh mode
+    local required status failure python_version pyxcore_version pyxcore_commit pyxcore_url warning note
+    local keys `required'
+    if "`mode'" == "get" local keys `keys' table_rows table_columns
+    file read `fh' line
+    while !r(eof) {
+        mata: st_local("field", substr(st_local("line"),1,strpos(st_local("line"),"=")-1))
+        mata: st_local("value", substr(st_local("line"),strpos(st_local("line"),"=")+1,.))
+        mata: st_local("valid", strofreal(strpos(st_local("line"),"=")>1 & regexm(st_local("field"),"^[a-z_]+[0-9]*$") & strlen(st_local("field"))<=20))
+        if !`valid' exit 198
+        if !strpos(" `keys' ", " `field' ") & !("`mode'"=="get" & regexm("`field'", "^(name|width)_[1-9][0-9]*$")) exit 198
+        if "`seen_`field''" != "" exit 198
+        local seen_`field' 1
+        local x_`field' : copy local value
+        file read `fh' line
+    }
+    foreach field of local required {
+        if "`seen_`field''" == "" exit 198
+    }
+    mata: st_local("valid", strofreal(any(st_local("x_status"):==("ok","error")) & any(st_local("x_failure"):==("","pyxcore_missing","pyxcore_untested","download_failed","transfer_failed","request_refused","no_data"))))
+    if !`valid' exit 198
+    mata: st_local("valid", strofreal(any(st_local("x_warning"):==("","source_unknown","source_differs")) & any(st_local("x_note"):==("","python_untested"))))
+    if !`valid' exit 198
+    if ("`x_status'"=="ok") != ("`x_failure'"=="") exit 198
+    if "`mode'"=="check" & !inlist("`x_failure'", "", "pyxcore_missing", "pyxcore_untested") exit 198
+    if "`mode'"=="get" & "`x_status'"=="ok" {
+        foreach field in table_rows table_columns {
+            mata: st_local("valid", strofreal(regexm(st_local("x_`field'"),"^[1-9][0-9]*$")))
+            if !`valid' exit 198
+        }
+        if `x_table_columns' > 32767 exit 198
+        forvalues i = 1/`x_table_columns' {
+            mata: st_local("valid", strofreal(regexm(st_local("x_name_`i'"),"^[a-zA-Z_][a-zA-Z_0-9]*$") & strlen(st_local("x_name_`i'"))<=32 & regexm(st_local("x_width_`i'"),"^[1-9][0-9]*$")))
+            if !`valid' exit 198
+            if `x_width_`i'' > 2045 exit 198
+            local names `names' `x_name_`i''
+            local widths `widths' `x_width_`i''
+        }
+        return local names : copy local names
+        return local widths : copy local widths
+    }
+    foreach field of local keys {
+        return local `field' : copy local x_`field'
+    }
+end
+
+// Pass raw text by scalar name. Never expand it as command text or interpret
+// its braces as Stata markup. Only the caller chooses the display style.
+program define stdata360_text
+    version 16
+    args line style
+    tempname escaped
+    mata: st_strscalar("`escaped'", subinstr(subinstr(subinstr(st_strscalar("`line'"), "}", char(0)), "{", "{c -(}"), char(0), "{c )-}"))
+    if "`style'" == "error" {
+        mata: errprintf("%s\n", st_strscalar("`escaped'"))
+    }
+    else if "`style'" == "subcommand" {
+        mata: errprintf("stdata360: %s%s%s is not a subcommand. Type {stata stdata360 setup}, {stata stdata360 check} or {cmd:stdata360 get}.\n", char(34), st_strscalar("`escaped'"), char(34))
+    }
+    else if "`style'" == "command" {
+        mata: errprintf("           {cmd:%s}\n", st_strscalar("`escaped'"))
+    }
+    else {
+        mata: printf("%s\n", st_strscalar("`escaped'"))
+    }
+end
+
+// Python has escaped the message. The log is raw, so escape its braces here.
+program define stdata360_messages
+    version 16
+    args path tail
+    tempname fh
+    local count 0
+    file open `fh' using "`path'", read text
+    file read `fh' line
+    while !r(eof) {
+        if "`tail'" == "" {
+            mata: errprintf("%s\n", st_local("line"))
+        }
+        else {
+            forvalues i = 1/4 {
+                local next = `i' + 1
+                local last`i' : copy local last`next'
+            }
+            local last5 : copy local line
+            local count = min(5, `count' + 1)
+        }
+        file read `fh' line
+    }
+    file close `fh'
+    if "`tail'" != "" & `count' > 0 {
+        tempname raw
+        forvalues i = `=6-`count''/5 {
+            mata: st_strscalar("`raw'", st_local("last`i'"))
+            stdata360_text `raw' error
+        }
+    }
+end
+
+program define stdata360_program_failed
+    version 16
+    args log
+    display as error "stdata360: the separate Python program did not return a usable result."
+    if "`log'" != "" {
+        capture confirm file "`log'"
+        if _rc == 1 exit 1
+        if !_rc capture noisily stdata360_messages "`log'" tail
+        if _rc == 1 exit 1
+    }
+    display as error "  On a Mac, type {cmd:stdata360 setup} to check the private Python."
+    stdata360_fail program_failed
+end
+
+program define stdata360_copy_failed
+    version 16
+    display as error "stdata360: the table could not be copied exactly."
+    display as error "  Nothing was created (transfer_failed). Your data, frames and settings are unchanged."
+    stdata360_fail transfer_failed
+end
+
+program define stdata360_error
+    version 16
+    args failure message pyexec started
+    capture noisily stdata360_messages "`message'"
+    if _rc == 1 exit 1
+    if _rc stdata360_program_failed
+    if inlist("`failure'", "pyxcore_missing", "pyxcore_untested") {
+        stdata360_guidance `failure' "" "`pyexec'" `started'
+    }
+    else {
+        display as error "  Nothing was created (`failure'). Your data, frames and settings are unchanged."
+    }
+    stdata360_fail `failure'
+end
 
 program define stdata360_check, rclass
     version 16
@@ -131,146 +352,78 @@ program define stdata360_check, rclass
         exit 198
     }
     stdata360_settings
-    foreach name in version pyxcore_version pyxcore_commit pyxcore_archive ///
-        endpoint python_min python_max python_tested {
-        local `name' `"`r(`name')'"'
+    local version "`r(version)'"
+    local endpoint "`r(endpoint)'"
+    local tested_python "`r(python_tested)'"
+    foreach name in pyxcore_version pyxcore_commit pyxcore_archive {
+        local tested_`name' "`r(`name')'"
     }
 
-    // Switch to stdata360's private Python, if setup made a complete one.
-    // Stata can switch only before Python starts, so this comes first.
-    stdata360_private_python
-    local private `"`r(exec)'"'
-    local switched 0
-    if `"`private'"' != "" {
-        capture python query
-        local query_rc = _rc
-        local started 0
-        local current
-        if `query_rc' == 0 {
-            local started = r(initialized)
-            local current `"`r(execpath)'"'
-            local current_version `"`r(version)'"'
-        }
-        if inlist(`query_rc', 0, 111) & `"`current'"' != `"`private'"' {
-            if `started' {
-                stdata360_guidance python_other_started `"`current_version'"' ///
-                    `"`current'"' 1 `"`private'"' check
-                stdata360_fail python_other_started
+    // Keep the files here so they live through the last read.
+    tempfile request result message data log
+    nobreak {
+        capture mata: st_local("out", strofreal(fopen(st_local("request"), "w")))
+        if _rc stdata360_program_failed
+        capture {
+            foreach name in tested_python tested_pyxcore_version tested_pyxcore_commit tested_pyxcore_archive {
+                mata: fwrite(strtoreal(st_local("out")), "`name'"+char(0)+st_local("`name'")+char(0))
             }
-            python set exec `"`private'"'
-            local switched 1
-            // get runs this check quietly and shows this line itself, from
-            // r(switched): noisily cannot undo a caller's quietly.
-            display as text `"Using stdata360's private Python for this session: `private'"'
         }
+        local rc = _rc
+        capture mata: fclose(strtoreal(st_local("out")))
+        if _rc | `rc' stdata360_program_failed
+    }
+    stdata360_run check "`request'" "`result'" "`message'" "`data'" "`log'"
+    local python_exec `"`r(python_exec)'"'
+    local started = r(started)
+    tempname fh
+    capture {
+        file open `fh' using "`result'", read text
+        stdata360_result `fh' check
+        foreach field in failure python_version pyxcore_version pyxcore_commit pyxcore_url warning note {
+            mata: st_local("`field'", st_global("r(`field')"))
+        }
+        file close `fh'
+    }
+    if _rc == 1 exit 1
+    if _rc stdata360_program_failed "`log'"
+    tempname report
+    if "`failure'" != "" {
+        if inlist("`failure'", "pyxcore_missing", "pyxcore_untested") {
+            mata: st_strscalar("`report'", "  Python "+st_local("python_version")+" at "+st_local("python_exec")+", py-xcore version: "+st_local("pyxcore_version"))
+            stdata360_text `report' error
+        }
+        stdata360_error `failure' "`message'" "`python_exec'" `started'
     }
 
-    // Does Stata find a Python? Code 111 means it finds none.
-    capture python query
-    local query_rc = _rc
-    local python_version `"`r(version)'"'
-    local python_exec `"`r(execpath)'"'
-    local python_started = r(initialized)
-    if `query_rc' == 111 {
-        stdata360_guidance python_unavailable
-        stdata360_fail python_unavailable
-    }
-    if `query_rc' {
-        // Not a planned failure: show Stata's own message and code.
-        quietly python query
-    }
-
-    // Is that Python in the supported range? Read before Python starts, so
-    // the user can still switch Python in this session.
-    stdata360_version_number `python_version'
-    local found = r(number)
-    stdata360_version_number `python_min'
-    local lowest = r(number)
-    stdata360_version_number `python_max'
-    local highest = r(number)
-    if missing(`found') | `found' < `lowest' | `found' > `highest' {
-        stdata360_guidance python_unsupported `"`python_version'"' ///
-            `"`python_exec'"' `python_started'
-        stdata360_fail python_unsupported
-    }
-
-    // Start Python and load the package's own Python file. Refreshing the file
-    // cache lets a Python that started before the install find the file.
-    python: import importlib; importlib.invalidate_caches()
-    capture noisily python: import stdata360_handoff
-    if _rc {
-        stdata360_guidance handoff_unavailable `"`python_version'"' ///
-            `"`python_exec'"' 1
-        stdata360_fail handoff_unavailable
-    }
-    python: import sfi, stdata360_handoff; sfi.Macro.setLocal("handoff_version", str(getattr(stdata360_handoff, "HANDOFF_VERSION", "")))
-    if "`handoff_version'" != "`version'" {
-        stdata360_guidance handoff_unavailable `"`python_version'"' ///
-            `"`python_exec'"' 1 `"`handoff_version'"'
-        stdata360_fail handoff_unavailable
-    }
-
-    // Ask the handoff which py-xcore is installed. It reads the four
-    // tested_* locals and python_version, and writes the locals used below.
-    local tested_python `python_tested'
-    local tested_pyxcore_version `pyxcore_version'
-    local tested_pyxcore_commit `pyxcore_commit'
-    local tested_pyxcore_archive `"`pyxcore_archive'"'
-    python: import stdata360_handoff; stdata360_handoff.report_setup()
-    if "`handoff_failure'" == "pyxcore_missing" {
-        stdata360_guidance pyxcore_missing `"`python_version'"' ///
-            `"`python_exec'"' 1 `"`handoff_detail'"'
-        stdata360_fail pyxcore_missing
-    }
-    if "`handoff_failure'" == "pyxcore_untested" {
-        stdata360_guidance pyxcore_untested `"`python_version'"' ///
-            `"`python_exec'"' 1 `"`pyxcore_version'"'
-        stdata360_fail pyxcore_untested
-    }
-    if "`handoff_failure'" != "" {
-        stdata360_fail `handoff_failure'
-    }
-
-    // Report. From here on pyxcore_version, pyxcore_commit and pyxcore_url
-    // are the installed ones, written by the handoff.
     display as text "stdata360 check (pilot version `version')"
     display as text "  Stata `c(stata_version)'"
-    display as text `"  Python `python_version' at `python_exec'"'
-    if `"`pyxcore_url'"' != "" {
-        display as text `"  py-xcore `pyxcore_version' from `pyxcore_url'"'
-    }
-    else if "`pyxcore_commit'" != "" {
-        display as text "  py-xcore `pyxcore_version', commit `pyxcore_commit'"
-    }
-    else {
-        display as text "  py-xcore `pyxcore_version', source not recorded"
-    }
+    mata: st_strscalar("`report'", "  Python "+st_local("python_version")+" at "+st_local("python_exec"))
+    stdata360_text `report'
+    mata: st_local("source", st_local("pyxcore_url")!="" ? " from "+st_local("pyxcore_url") : (st_local("pyxcore_commit")!="" ? ", commit "+st_local("pyxcore_commit") : ", source not recorded"))
+    mata: st_strscalar("`report'", "  py-xcore "+st_local("pyxcore_version")+st_local("source"))
+    stdata360_text `report'
     display as text "  Service: `endpoint'"
     display as text "           (Data360 test service; this check does not contact it)"
-    if "`handoff_warning'" == "source_unknown" {
+    if "`warning'" == "source_unknown" {
         display as text "  Warning: this py-xcore installation does not record where it comes from."
     }
-    if "`handoff_warning'" == "source_differs" {
+    if "`warning'" == "source_differs" {
         display as text "  Warning: this py-xcore comes from another source than the tested one."
     }
-    if "`handoff_warning'" != "" {
+    if "`warning'" != "" {
         display as text `"           The tested source is `tested_pyxcore_archive'"'
         display as text "           (commit `tested_pyxcore_commit')."
     }
-    if "`handoff_note'" == "python_untested" {
-        display as text "  Note: Python `python_version' is in the supported range, but only Python `python_tested' has been tested."
+    if "`note'" == "python_untested" {
+        mata: st_strscalar("`report'", "  Note: Python "+st_local("python_version")+" is in the supported range, but only Python "+st_local("tested_python")+" has been tested.")
+        stdata360_text `report'
     }
     display as text "  The setup is ready."
 
-    return local switched "`switched'"
-    return local note "`handoff_note'"
-    return local warning "`handoff_warning'"
-    return local endpoint "`endpoint'"
-    return local pyxcore_url `"`pyxcore_url'"'
-    return local pyxcore_commit "`pyxcore_commit'"
-    return local pyxcore_version "`pyxcore_version'"
-    return local python_exec `"`python_exec'"'
-    return local python_version "`python_version'"
+    foreach field in note warning endpoint pyxcore_url pyxcore_commit pyxcore_version python_exec python_version {
+        return local `field' : copy local `field'
+    }
     return local stata_version "`c(stata_version)'"
     return local version "`version'"
 end
@@ -288,6 +441,7 @@ end
 
 program define stdata360_setup, rclass
     version 16
+    tempname report
     if `"`macval(0)'"' != "" {
         display as error "{cmd:stdata360 setup} takes no arguments and no options."
         exit 198
@@ -332,7 +486,7 @@ program define stdata360_setup, rclass
     // Any Python inside setup's folder counts, whatever its spelling there.
     if `started' & (`"`current'"' == `"`private_path'"' | strpos(`"`current'"', `"`home'/"') == 1) {
         stdata360_guidance python_other_started `"`current_version'"' ///
-            `"`current'"' 1 `"`private_path'"' setup
+            `"`current'"' 1
         stdata360_fail python_other_started
     }
 
@@ -341,12 +495,14 @@ program define stdata360_setup, rclass
     capture stdata360_setup_script `"`script'"'
     if _rc {
         display as error "stdata360: setup could not write its script to a temporary file:"
-        display as error `"  `script'"'
+        scalar `report' = `"  `script'"'
+        stdata360_text `report' error
         display as error "  Nothing was changed."
         stdata360_fail setup_failed
     }
 
-    display as text `"Setting up a private Python for stdata360 in `home'."'
+    scalar `report' = `"Setting up a private Python for stdata360 in `home'."'
+    stdata360_text `report'
     display as text "The first time, this downloads about 100 to 200 MB and can take a few minutes."
     display as text "Stata waits until it is done."
     shell /bin/sh "`script'" "`status'" "`home'" "`private_python'" "`pyxcore_archive'" "`pyxcore_version'" "`uv_installer'" "`pyxcore_constraints'"
@@ -358,7 +514,8 @@ program define stdata360_setup, rclass
     capture confirm file `"`status'"'
     if _rc {
         display as error "stdata360: setup did not finish: its script left no result."
-        display as error `"  The log, if any, is `log'"'
+        scalar `report' = `"  The log, if any, is `log'"'
+        stdata360_text `report' error
         stdata360_fail setup_failed
     }
     tempname fh
@@ -384,16 +541,13 @@ program define stdata360_setup, rclass
         else {
             display as text "stdata360 setup: already set up. Nothing was changed."
         }
-        display as text `"  Python `s_python_version' at `s_python_exec'"'
-        display as text "  py-xcore `s_pyxcore_version'"
-        display as text `"  Log: `log'"'
-        // Always a restart before the check: the same steps every time. It is
-        // required only when Python had already started (r(restart_needed)).
-        display as text "  Next: restart Stata, then type {cmd:stdata360 check}"
-        if `started' {
-            display as text "  The restart is required: Python has already started in this Stata session."
-        }
-        return scalar restart_needed = `started'
+        scalar `report' = `"  Python `s_python_version' at `s_python_exec'"'
+        stdata360_text `report'
+        scalar `report' = "  py-xcore `s_pyxcore_version'"
+        stdata360_text `report'
+        scalar `report' = `"  Log: `log'"'
+        stdata360_text `report'
+        display as text "  Next, type {cmd:stdata360 check}."
         return local uv `"`s_uv'"'
         return local log `"`log'"'
         return local pyxcore_version "`s_pyxcore_version'"
@@ -416,7 +570,8 @@ program define stdata360_setup, rclass
         display as error "       may add a line to your Terminal startup file; setup itself does not."
         display as error "    2. Then type in Stata:"
         display as error "           {stata stdata360 setup}"
-        display as error `"  Details are in the log: `log'"'
+        scalar `report' = `"  Details are in the log: `log'"'
+        stdata360_text `report' error
     }
     else if "`s_status'" == "failed" {
         local step_python   "making the Python environment"
@@ -431,20 +586,25 @@ program define stdata360_setup, rclass
         local step_not_ours "starting: its folder holds files that setup did not make"
         local what "`step_`s_step''"
         if "`what'" == "" local what "step `s_step'"
-        display as error "stdata360: setup failed while `what'."
+        scalar `report' = "stdata360: setup failed while `what'."
+        stdata360_text `report' error
         if "`s_step'" == "busy" {
-            display as error `"  If no other setup is running, delete the folder `home'/setup.lock,"'
+            scalar `report' = `"  If no other setup is running, delete the folder `home'/setup.lock,"'
+            stdata360_text `report' error
             display as error "  then type {stata stdata360 setup} again."
         }
         if "`s_step'" == "not_ours" {
-            display as error `"  `home'/python or `home'/cache is not setup's own. Setup deleted nothing."'
+            scalar `report' = `"  `home'/python or `home'/cache is not setup's own. Setup deleted nothing."'
+            stdata360_text `report' error
             display as error "  Move those files, or set STDATA360_HOME to a folder used only by stdata360."
         }
         if inlist("`s_step'", "folder", "log", "arguments") {
-            display as error `"  No log could be written in `home'."'
+            scalar `report' = `"  No log could be written in `home'."'
+            stdata360_text `report' error
         }
         else {
-            display as error `"  Details are in the log: `log'"'
+            scalar `report' = `"  Details are in the log: `log'"'
+            stdata360_text `report' error
         }
         if !inlist("`s_step'", "busy", "not_ours") {
             display as error "  Type {stata stdata360 setup} again to retry. It starts over and builds the"
@@ -452,8 +612,10 @@ program define stdata360_setup, rclass
         }
     }
     else {
-        display as error `"stdata360: setup ended with an unknown result (`s_status')."'
-        display as error `"  Details are in the log: `log'"'
+        scalar `report' = `"stdata360: setup ended with an unknown result (`s_status')."'
+        stdata360_text `report' error
+        scalar `report' = `"  Details are in the log: `log'"'
+        stdata360_text `report' error
     }
     stdata360_fail setup_failed
 end
@@ -462,14 +624,10 @@ end
 // One message per setup failure: what was found, what is needed, and the
 // exact next command. Every line is error text. The commands shown here are
 // for the user to type; this file never runs them.
-// Arguments: the failure, the Python version and path that Stata reports,
-// whether Python has started (0 or 1), what was found (the handoff's version,
-// the library's version, Python's own error text, or the private Python's
-// path), and for python_other_started the form: check or setup.
-
 program define stdata360_guidance
     version 16
-    args failure pyversion pyexec started found form
+    args failure pyversion pyexec started
+    tempname report
     stdata360_settings
     foreach name in version pyxcore_version pyxcore_archive pyxcore_constraints ///
         python_min python_max python_tested {
@@ -483,13 +641,11 @@ program define stdata360_guidance
     local manual_install `"uv pip install --python "`pyexec'" 'py-xcore @ `pyxcore_archive'' -c `pyxcore_constraints'"'
     stdata360_private_python
     local home "its own folder"
-    if "`r(unsafe)'" != "1" & `"`r(home)'"' != "" local home `"`r(home)'"'
-    // Is the Python that failed stdata360's own private Python, already
-    // started? Then setup must rebuild it, and only after a restart: setup
-    // never rebuilds a Python that Stata is using.
-    local private_running = "`started'" == "1" & `"`r(exec)'"' != "" & `"`pyexec'"' == `"`r(exec)'"'
-    // After setup, always a restart before the check, as setup itself says.
-    local after "Then restart Stata and type {cmd:stdata360 check}."
+    if "`r(unsafe)'" != "1" {
+        if `"`r(home)'"' != "" local home `"`r(home)'"'
+    }
+    local private = `"`r(exec)'"' != "" & `"`pyexec'"' == `"`r(exec)'"'
+    local after "Then type {cmd:stdata360 check}."
 
     if "`failure'" == "python_unavailable" {
         display as error "stdata360: Stata finds no Python on this computer."
@@ -498,17 +654,16 @@ program define stdata360_guidance
         display as error "  What to do:"
         stdata360_guidance_easiest `easiest' `"`after'"' `pyxcore_version'
         display as error "    1. Install `range' yourself. `tested'."
-        display as error "    2. Start a new Stata session and type:"
+        display as error "    2. In Stata, type:"
         display as error `"           {cmd:python set exec "<full path to python>"}"'
         display as error `"       Add {cmd:, permanently} if Stata should remember it."'
         display as error "    3. Type:"
         display as error "           {cmd:stdata360 check}"
-        display as error "  A new session is needed because Stata cannot switch Python once Python"
-        display as error "  has started in a session."
     }
     else if "`failure'" == "python_unsupported" {
         display as error "stdata360: the Python that Stata uses is outside the supported range."
-        display as error `"  Found:   Python `pyversion' at `pyexec'"'
+        scalar `report' = `"  Found:   Python `pyversion' at `pyexec'"'
+        stdata360_text `report' error
         display as error "  Needed:  `range'. `tested'."
         display as error "  What to do:"
         stdata360_guidance_easiest `easiest' `"`after'"' `pyxcore_version'
@@ -528,82 +683,47 @@ program define stdata360_guidance
     }
     else if "`failure'" == "handoff_unavailable" {
         display as error "stdata360: the package's own Python file cannot be used."
-        if `"`found'"' == "" {
-            display as error "  Found:   Python could not load stdata360_handoff.py. The Python error is"
-            display as error "           shown above."
-        }
-        else {
-            display as error "  Found:   stdata360_handoff.py is version `found', but the stdata360"
-            display as error "           command is version `version'."
-        }
-        display as error `"           Python `pyversion' at `pyexec'"'
+        display as error "  Found:   stdata360_handoff.py is missing, unreadable or a different version."
         display as error "  Needed:  the stdata360_handoff.py that was installed together with this"
         display as error "           command (version `version')."
         display as error "  What to do:"
         display as error "    1. Install the package again, from the place you installed it from:"
         display as error `"           {cmd:net install stdata360, replace from("<folder or web address>")}"'
-        display as error "    2. Restart Stata, then type:"
-        display as error "           {cmd:stdata360 check}"
-        display as error "  Stata must be restarted because Python keeps the file it loaded until"
-        display as error "  Stata closes."
+        display as error "    2. Type {cmd:stdata360 check}."
     }
     else if inlist("`failure'", "pyxcore_missing", "pyxcore_untested") {
         if "`failure'" == "pyxcore_missing" {
-            display as error "stdata360: the Python library py-xcore is missing from the Python that Stata uses."
-            display as error `"  Found:   Python `pyversion' at `pyexec', without py-xcore."'
-            display as error `"           Python said: `found'"'
-            display as error "  Needed:  py-xcore `pyxcore_version' in that Python."
+            display as error "stdata360: the selected Python could not load the Python library py-xcore."
         }
         else {
             display as error "stdata360: the installed py-xcore is not the tested version."
-            if `"`found'"' == "" {
-                display as error `"  Found:   py-xcore with no recorded version, in Python `pyversion' at `pyexec'"'
-            }
-            else {
-                display as error `"  Found:   py-xcore `found' in Python `pyversion' at `pyexec'"'
-            }
-            display as error "  Needed:  py-xcore `pyxcore_version'. It is the only version this pilot runs with."
         }
+        display as error "  Needed:  py-xcore `pyxcore_version'. It is the only version this pilot runs with."
         display as error "  What to do:"
-        if `private_running' {
-            display as error "    1. Restart Stata, then type:"
-            display as error "           {cmd:stdata360 setup}"
-            display as error "       It builds stdata360's private Python again, with py-xcore `pyxcore_version'."
-            display as error "       Setup cannot do this while Stata uses that Python, so restart first."
-            display as error "    2. Then type:"
-            display as error "           {cmd:stdata360 check}"
+        if `private' {
+            display as error "    1. Type {cmd:stdata360 setup} to rebuild the private Python."
+            display as error "       If Stata is running that Python, restart Stata before setup."
+            display as error "    2. Type {cmd:stdata360 check}."
         }
         else {
             stdata360_guidance_easiest `easiest' `"`after'"' `pyxcore_version'
             display as error "    1. In a terminal, not in Stata (on Windows, in PowerShell), install the"
             display as error "       tested version into that Python:"
-            display as error `"           {cmd:`manual_install'}"'
-            display as error "    2. Restart Stata, then type:"
-            display as error "           {cmd:stdata360 check}"
-            display as error "  If py-xcore `pyxcore_version' is in another Python, restart Stata and point Stata to it:"
+            mata: st_strscalar("`report'", st_local("manual_install"))
+            stdata360_text `report' command
+            display as error "    2. Type {cmd:stdata360 check}."
+            display as error "  If py-xcore `pyxcore_version' is in another Python, point Stata to it:"
+            if `started' display as error "  Restart Stata first because Python has already started."
             display as error `"           {cmd:python set exec "<full path to that python>"}"'
-            display as error "  Stata must be restarted for that, because Python has already started in"
-            display as error "  this session."
         }
     }
-    else if "`failure'" == "python_other_started" & "`form'" == "setup" {
+    else if "`failure'" == "python_other_started" {
         display as error "stdata360: Stata is using stdata360's private Python. Restart Stata, then"
         display as error "  type {cmd:stdata360 setup}. Nothing was changed."
-        display as error `"  Found:   Python `pyversion' at `pyexec', already started in this session."'
+        scalar `report' = `"  Found:   Python `pyversion' at `pyexec', already started in this session."'
+        stdata360_text `report' error
         display as error "  Setup never rebuilds a Python that Stata is using, and Stata cannot stop"
         display as error "  Python once it has started in a session."
-    }
-    else if "`failure'" == "python_other_started" {
-        display as error "stdata360: Python has already started in this Stata session, with a"
-        display as error "  different Python than stdata360's private Python."
-        display as error `"  Found:   Python `pyversion' at `pyexec'"'
-        display as error `"  Needed:  stdata360's private Python at `found'"'
-        display as error "  What to do:"
-        display as error "    1. Restart Stata, then type:"
-        display as error "           {cmd:stdata360 check}"
-        display as error "  Stata cannot switch Python once Python has started in a session. In a"
-        display as error "  new session, stdata360 switches to its private Python by itself."
-        display as error "  Nothing was changed."
     }
     else if "`failure'" == "setup_unavailable" {
         display as error "stdata360: {cmd:stdata360 setup} works on a Mac only, for now."
@@ -614,7 +734,7 @@ program define stdata360_guidance
         display as error "    2. In a terminal, not in Stata (on Windows, in PowerShell), install"
         display as error "       py-xcore `pyxcore_version' into that Python:"
         display as error `"           {cmd:uv pip install --python "<full path to python>" 'py-xcore @ `pyxcore_archive'' -c `pyxcore_constraints'}"'
-        display as error "    3. Start a new Stata session and type:"
+        display as error "    3. If Python has started, restart Stata. Then type:"
         display as error `"           {cmd:python set exec "<full path to python>"}"'
         display as error `"       Add {cmd:, permanently} if Stata should remember it."'
         display as error "    4. Type:"
@@ -625,7 +745,8 @@ program define stdata360_guidance
         exit 197
     }
     display as error "  {cmd:stdata360} never changes your permanent Python setting. {cmd:stdata360 setup}"
-    display as error `"  installs only into `home'."'
+    scalar `report' = `"  installs only into `home'."'
+    stdata360_text `report' error
 end
 
 // The first lines of a setup message on a Mac: stdata360 setup is the
@@ -644,28 +765,25 @@ end
 
 * ---- 7. stdata360 get --------------------------------------------------------
 // Downloads one table through py-xcore and copies it into a new frame.
-// Order of work:
-//   1. read the options; check the frame name and that the frame does not
-//      exist yet. No Python and no network before this point.
-//   2. run the setup check quietly; its guidance is error text and still shows.
-//   3. the handoff downloads the table, checks that it can be copied exactly,
-//      and copies it into a frame with a temporary name.
-//   4. confirm the row and column counts, and only then rename the frame.
-// Stata drops a frame with a temporary name when this program ends, so any
-// failure, planned or not, leaves no frame behind. The four query values go
-// to Python unchanged, through locals that Python reads. The current frame
-// never changes.
+// Check the request before starting Python. Keep the user's frame untouched.
 
 program define stdata360_get, rclass
     version 16
     // Every syntax error gives code 198, as the help file says.
     capture noisily syntax , agency(string) dataflow(string) key(string) ///
         start(string) frame(string)
+    if _rc == 1 exit 1
     if _rc exit 198
 
     // Stata's syntax command adds spaces inside very long unquoted values, so
     // such values would not reach py-xcore unchanged. Refuse them.
     foreach option in agency dataflow key start {
+        mata: st_local("invalid", strofreal(ustrinvalidcnt(st_local("`option'"))))
+        if `invalid' {
+            display as error "stdata360: the text in `option'() is not in UTF-8."
+            display as error "  Retype it or convert the do-file with {cmd:unicode translate}."
+            exit 198
+        }
         local length : length local `option'
         if `length' > 5000 {
             display as error "stdata360: the value in `option'() is longer than 5,000 bytes."
@@ -677,6 +795,7 @@ program define stdata360_get, rclass
 
     // 1. One valid name, of a frame that does not exist yet.
     capture confirm new frame `macval(frame)'
+    if _rc == 1 exit 1
     if _rc == 110 {
         display as error "stdata360: frame `frame' already exists. Nothing was downloaded."
         display as error "  Choose another name in frame(). If you no longer need that frame and its"
@@ -695,58 +814,107 @@ program define stdata360_get, rclass
         exit 198
     }
 
-    // 2. The setup check. Its messages on failure are error text, so they
-    // show; the line on a switch to the private Python is shown here.
-    quietly stdata360_check
-    foreach name in version endpoint pyxcore_version python_version python_exec switched {
-        local `name' `"`r(`name')'"'
-    }
-    local after_switch
-    if "`switched'" == "1" {
-        display as text `"Using stdata360's private Python for this session: `python_exec'"'
-        local after_switch ", except the switch to stdata360's private Python for this session"
+    stdata360_settings
+    local version "`r(version)'"
+    local endpoint "`r(endpoint)'"
+    local tested_python "`r(python_tested)'"
+    foreach name in pyxcore_version pyxcore_commit pyxcore_archive {
+        local tested_`name' "`r(`name')'"
     }
 
-    // 3. Download, check and copy, in Python.
+    // Keep the files here so they live through the last read.
+    tempfile request result message data log
+    nobreak {
+        capture mata: st_local("out", strofreal(fopen(st_local("request"), "w")))
+        if _rc stdata360_program_failed
+        capture {
+            foreach name in tested_python tested_pyxcore_version tested_pyxcore_commit tested_pyxcore_archive endpoint agency dataflow key start {
+                mata: fwrite(strtoreal(st_local("out")), "`name'"+char(0)+st_local("`name'")+char(0))
+            }
+        }
+        local rc = _rc
+        capture mata: fclose(strtoreal(st_local("out")))
+        if _rc | `rc' stdata360_program_failed
+    }
+    stdata360_run get "`request'" "`result'" "`message'" "`data'" "`log'"
+    local python_exec `"`r(python_exec)'"'
+    local started = r(started)
+    tempname fh
+    capture {
+        file open `fh' using "`result'", read text
+        stdata360_result `fh' get
+        foreach field in failure python_version pyxcore_version table_rows table_columns names widths {
+            mata: st_local("`field'", st_global("r(`field')"))
+        }
+        file close `fh'
+    }
+    if _rc == 1 exit 1
+    if _rc stdata360_program_failed "`log'"
+    tempname report
+    if "`failure'" != "" {
+        if inlist("`failure'", "pyxcore_missing", "pyxcore_untested") {
+            mata: st_strscalar("`report'", "  Python "+st_local("python_version")+" at "+st_local("python_exec")+", py-xcore version: "+st_local("pyxcore_version"))
+            stdata360_text `report' error
+        }
+        stdata360_error `failure' "`message'" "`python_exec'" `started'
+    }
+
+    // Stata drops the temporary frame on any failure or Break.
     tempname copy_frame
-    local handoff_failure
-    python: import stdata360_handoff; stdata360_handoff.get_table()
-    if "`handoff_failure'" != "" {
-        display as error "  Nothing was created (`handoff_failure'). Your data, frames and settings are unchanged`after_switch'."
-        stdata360_fail `handoff_failure'
+    capture noisily {
+        frame create `copy_frame'
+        frame `copy_frame' {
+            quietly append using "`data'"
+            local rows = _N
+            local columns = c(k)
+            if `rows' != `table_rows' | `columns' != `table_columns' {
+                noisily display as error "stdata360: the copy is incomplete: the frame has `rows' rows and `columns' columns,"
+                noisily display as error "  but the table has `table_rows' rows and `table_columns' columns."
+                exit 8367
+            }
+            forvalues i = 1/`columns' {
+                local width : word `i' of `widths'
+                mata: st_local("column", st_varname(`i'))
+                if "`column'" != "v`i'" {
+                    display as error "stdata360: column `i' is named `column', expected v`i'."
+                    exit 8367
+                }
+                local type : type v`i'
+                if "`type'" != "str`width'" {
+                    display as error "stdata360: column `i' has type `type', expected str`width'."
+                    exit 8367
+                }
+                if `width' < 9 format v`i' %9s
+            }
+            // Rename together, since a real name can also be v1, v2, ...
+            rename (v1-v`columns') (`names')
+        }
     }
+    if _rc == 1 exit 1
+    if _rc stdata360_copy_failed
 
-    // 4. The counts must match before the frame gets its name.
-    frame `copy_frame' {
-        local rows = _N
-        local columns = c(k)
+    nobreak {
+        capture noisily frame rename `copy_frame' `frame'
+        if _rc stdata360_copy_failed
+        local look "list in 1/`=min(5, `rows')'"
+        local rows_word = cond(`rows' == 1, "row", "rows")
+        local columns_word = cond(`columns' == 1, "column", "columns")
+        display as text "stdata360: frame `frame' created, `rows' `rows_word' and" ///
+            " `columns' `columns_word'. Look at it with: " ///
+            `"{stata "frame `frame': `look'":frame `frame': `look'}"'
+
+        return local version "`version'"
+        return local python_version : copy local python_version
+        return local pyxcore_version : copy local pyxcore_version
+        return local endpoint "`endpoint'"
+        return local start : copy local start
+        return local key : copy local key
+        return local dataflow : copy local dataflow
+        return local agency : copy local agency
+        return scalar k = `columns'
+        return scalar N = `rows'
+        return local frame "`frame'"
     }
-    if "`rows' `columns'" != "`table_rows' `table_columns'" {
-        display as error "stdata360: the copy is incomplete: the frame has `rows' rows and `columns' columns,"
-        display as error "  but the table has `table_rows' rows and `table_columns' columns."
-        display as error "  Nothing was created (transfer_failed). Your data, frames and settings are unchanged`after_switch'."
-        stdata360_fail transfer_failed
-    }
-    frame rename `copy_frame' `frame'
-
-    local look "list in 1/`=min(5, `rows')'"
-    local rows_word = cond(`rows' == 1, "row", "rows")
-    local columns_word = cond(`columns' == 1, "column", "columns")
-    display as text "stdata360: frame `frame' created, `rows' `rows_word' and" ///
-        " `columns' `columns_word'. Look at it with: " ///
-        `"{stata "frame `frame': `look'":frame `frame': `look'}"'
-
-    return local version "`version'"
-    return local python_version "`python_version'"
-    return local pyxcore_version "`pyxcore_version'"
-    return local endpoint "`endpoint'"
-    return local start : copy local start
-    return local key : copy local key
-    return local dataflow : copy local dataflow
-    return local agency : copy local agency
-    return scalar k = `columns'
-    return scalar N = `rows'
-    return local frame "`frame'"
 end
 
 * ---- 8. Small helpers --------------------------------------------------------
@@ -791,7 +959,8 @@ program define stdata360_private_python, rclass
     mata: st_local("unsafe", strofreal(st_local("home") != "" & (any(strpos(st_local("home"), (char(34), char(36), char(96), char(92), char(10), char(13)))) | substr(st_local("home"), 1, 1) != "/")))
     local path
     local exec
-    if `"`macval(home)'"' != "" & !`unsafe' {
+    local home_length : length local home
+    if `home_length' & !`unsafe' {
         local path `"`home'/python/bin/python"'
         capture confirm file `"`path'"'
         local found_exec = (_rc == 0)
@@ -804,7 +973,7 @@ program define stdata360_private_python, rclass
     return local unsafe "`unsafe'"
     return local exec `"`exec'"'
     return local path `"`path'"'
-    return local home `"`macval(home)'"'
+    return local home : copy local home
 end
 
 * ---- 9. The setup script (Mac) ----------------------------------------------
@@ -866,6 +1035,10 @@ program define stdata360_setup_script
     file write `fh' `"# value is ignored."' _n
     file write `fh' `"PATH=\${STDATA360_SETUP_PATH:-/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:\${HOME:-/nonexistent}/.local/bin:\${HOME:-/nonexistent}/.cargo/bin}"' _n
     file write `fh' `"export PATH"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# On macOS these two can point a Python at another one's libraries, even with -I."' _n
+    file write `fh' `"# Setup would then judge a good private Python as broken and rebuild it."' _n
+    file write `fh' `"unset __PYVENV_LAUNCHER__ PYTHONEXECUTABLE"' _n
     file write `fh' `""' _n
     file write `fh' `"log="""' _n
     file write `fh' `"locked=0"' _n

@@ -21,7 +21,7 @@ local code_python_unsupported 8362
 local code_handoff_unavailable 8363
 local code_pyxcore_missing 8364
 local code_pyxcore_untested 8365
-local expected_command "0.3.0"
+local expected_command "0.4.0"
 local range "Python 3.11 to 3.14"
 local tested "3.13 is the tested version"
 local constraints "https://github.com/tonyfujs/py-xcore/releases/download/v0.9.0/constraints.txt"
@@ -32,7 +32,7 @@ local by_hand "Or set up Python by hand:"
 local message `"`pilot_work'/message.log"'
 
 net install stdata360, from(`"`pilot_source'"')
-pilot_assert_installed, plus(`"`pilot_plus'"') nopython
+pilot_assert_installed, plus(`"`pilot_plus'"')
 
 // Data and a second frame that the command must leave alone.
 quietly set obs 3
@@ -60,11 +60,11 @@ if "`pilot_scenario'" == "no_python" {
     pilot_assert_message `"`message'"' "Stata finds no Python"
     pilot_assert_message `"`message'"' "`range'"
     pilot_assert_message `"`message'"' "`tested'"
-    pilot_assert_message `"`message'"' "Start a new Stata session"
+    pilot_assert_message `"`message'"' "In Stata, type:"
     pilot_assert_message `"`message'"' `"python set exec "<full path to python>""'
     pilot_assert_message `"`message'"' "stdata360 check"
     pilot_assert_message `"`message'"' "`unchanged'"
-    pilot_assert_message `"`message'"' "`easiest' Then restart Stata and type stdata360 check. `by_hand'"
+    pilot_assert_message `"`message'"' "`easiest' Then type stdata360 check. `by_hand'"
     pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
     exit
 }
@@ -77,6 +77,10 @@ assert r(initialized) == 0
 // ---- Python outside the supported range ----
 if inlist("`pilot_scenario'", "unsupported_python", "unsupported_python_started") {
     // The session's Python must really be outside the range.
+    if "`pilot_old_version'" == "1" {
+        assert real(word(subinstr("`found_version'", ".", " ", .), 1)) == 3
+        assert real(word(subinstr("`found_version'", ".", " ", .), 2)) < 11
+    }
     assert !inlist(substr("`found_version'", 1, 5), "3.11.", "3.12.", "3.13.", "3.14.")
     local started = ("`pilot_scenario'" == "unsupported_python_started")
     if `started' {
@@ -97,14 +101,14 @@ if inlist("`pilot_scenario'", "unsupported_python", "unsupported_python_started"
     pilot_assert_message `"`message'"' "Stata cannot switch Python once Python has started"
     pilot_assert_message `"`message'"' "`unchanged'"
     if `started' {
-        pilot_assert_message `"`message'"' "`easiest' Then restart Stata and type stdata360 check. `by_hand'"
+        pilot_assert_message `"`message'"' "`easiest' Then type stdata360 check. `by_hand'"
         pilot_assert_message `"`message'"' "Python has already started in this Stata session. Restart Stata first"
         // Stata refuses to switch now, as the message says.
         capture python set exec `"`pilot_tested_python'"'
         assert _rc == 7101
     }
     else {
-        pilot_assert_message `"`message'"' "`easiest' Then restart Stata and type stdata360 check. `by_hand'"
+        pilot_assert_message `"`message'"' "`easiest' Then type stdata360 check. `by_hand'"
         pilot_assert_message `"`message'"' "Python has not started in this Stata session, so you can type now"
         // Follow the message in this same session: switch, then check again.
         python set exec `"`pilot_tested_python'"'
@@ -116,32 +120,21 @@ if inlist("`pilot_scenario'", "unsupported_python", "unsupported_python_started"
     exit
 }
 
-// ---- Problems found after Python has started ----
+// ---- Library and package files ----
 assert inlist("`pilot_scenario'", "pyxcore_missing", "pyxcore_untested", ///
     "handoff_mismatch", "handoff_missing")
 assert inlist(substr("`found_version'", 1, 5), "3.11.", "3.12.", "3.13.", "3.14.")
 local install_command `"uv pip install --python "`found_exec'" '`library'' -c `constraints'"'
-do `"`pilot_tests'/pilot_common.do"' python
-python: _pilot_set_guards()
-
 if "`pilot_scenario'" == "pyxcore_missing" {
-    pilot_assert_installed, plus(`"`pilot_plus'"')
-    // This Python must really lack the library.
-    python: import importlib.util; _PilotMacro.setLocal("has_library", str(importlib.util.find_spec("py_xcore") is not None))
-    assert "`has_library'" == "False"
     local expected_code `code_pyxcore_missing'
 }
 if "`pilot_scenario'" == "pyxcore_untested" {
-    pilot_assert_installed, plus(`"`pilot_plus'"')
-    // Simulate a different installation without changing the tested Python.
-    python: import stdata360_handoff
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.7.0", "abc", "")
+    local found_exec `"`pilot_home'/python/bin/python"'
+    pilot_child untested
     local expected_code `code_pyxcore_untested'
 }
 if "`pilot_scenario'" == "handoff_mismatch" {
-    pilot_assert_installed, plus(`"`pilot_plus'"')
-    python: import stdata360_handoff
-    python: stdata360_handoff.HANDOFF_VERSION = "0.0.9"
+    copy `"`pilot_old'"' `"`pilot_plus'/py/stdata360_handoff.py"', replace
     local expected_code `code_handoff_unavailable'
 }
 if "`pilot_scenario'" == "handoff_missing" {
@@ -153,38 +146,38 @@ pilot_state before
 pilot_capture `"`message'"' stdata360 check
 assert r(rc) == `expected_code'
 pilot_assert_state before
-pilot_assert_no_client
-pilot_assert_message `"`message'"' `"Python `found_version' at `found_exec'"'
-pilot_assert_message `"`message'"' "Restart Stata"
+quietly python query
+assert r(initialized) == 0
+if inlist("`pilot_scenario'", "pyxcore_missing", "pyxcore_untested") {
+    pilot_assert_message `"`message'"' `"Python `found_version' at `found_exec'"'
+}
 pilot_assert_message `"`message'"' "stdata360 check"
 pilot_assert_message `"`message'"' "`unchanged'"
 
 if "`pilot_scenario'" == "pyxcore_missing" {
-    pilot_assert_message `"`message'"' "py-xcore is missing from the Python that Stata uses"
+    pilot_assert_message `"`message'"' "the selected Python could not load the Python library py-xcore"
     pilot_assert_message `"`message'"' "No module named 'py_xcore'"
     pilot_assert_message `"`message'"' "py-xcore 0.9.0"
     pilot_assert_message `"`message'"' `"`install_command'"'
 }
 if "`pilot_scenario'" == "pyxcore_untested" {
-    pilot_assert_message `"`message'"' "py-xcore 0.7.0"
+    pilot_assert_message `"`message'"' "py-xcore version: 0.7.0"
     pilot_assert_message `"`message'"' "py-xcore 0.9.0"
-    pilot_assert_message `"`message'"' `"`install_command'"'
+    pilot_assert_message `"`message'"' "Type stdata360 setup to rebuild the private Python."
+    pilot_assert_message `"`message'"' "If Stata is running that Python, restart Stata before setup."
+}
+if "`pilot_scenario'" == "pyxcore_missing" {
+    pilot_assert_message `"`message'"' "`easiest' Then type stdata360 check. `by_hand'"
+    python: import importlib.util; assert importlib.util.find_spec("py_xcore") is None
 }
 if inlist("`pilot_scenario'", "pyxcore_missing", "pyxcore_untested") {
-    pilot_assert_message `"`message'"' "`easiest' Then restart Stata and type stdata360 check. `by_hand'"
-    // The manual line no longer asks for access to the GitHub repository.
     tempname text
     scalar `text' = fileread(`"`message'"')
     assert strpos(`text', "access to the library") == 0
 }
-if "`pilot_scenario'" == "handoff_mismatch" {
-    pilot_assert_message `"`message'"' "version 0.0.9"
+if inlist("`pilot_scenario'", "handoff_missing", "handoff_mismatch") {
+    pilot_assert_message `"`message'"' "stdata360_handoff.py is missing, unreadable or a different version."
     pilot_assert_message `"`message'"' "version `expected_command'"
-    pilot_assert_message `"`message'"' "net install stdata360, replace"
-}
-if "`pilot_scenario'" == "handoff_missing" {
-    pilot_assert_message `"`message'"' "Python could not load stdata360_handoff.py"
-    pilot_assert_message `"`message'"' "No module named 'stdata360_handoff'"
     pilot_assert_message `"`message'"' "net install stdata360, replace"
 }
 

@@ -1,14 +1,14 @@
 """Offline tests for the pure-Python parts of the stdata360 package.
 
-These tests need neither Stata nor the Data360 service. Stata's Python tools
-(``sfi``) exist only inside Stata, so the tests put a small stand-in in their
-place.
+These tests run the file exchange without Stata or the Data360 service.
 """
 
 import ast
+import os
 import re
 import sys
 import unittest
+from tempfile import TemporaryDirectory
 from importlib.metadata import PackageNotFoundError
 from importlib.util import find_spec
 from pathlib import Path
@@ -39,29 +39,24 @@ def assess(python_version: str = "3.13.13", pyxcore_version: str = "0.9.0",
     )
 
 
-class FakeMacro:
-    """Stand-in for ``sfi.Macro``: Stata locals kept in a dictionary."""
+def write_request(path, fields):
+    path.write_bytes("".join(f"{k}\0{v}\0" for k, v in fields.items()).encode())
 
-    values: dict[str, str] = {}
 
-    @classmethod
-    def getLocal(cls, name: str) -> str:
-        return cls.values.get(name, "")
-
-    @classmethod
-    def setLocal(cls, name: str, value: str) -> None:
-        cls.values[name] = value
+def read_result(path):
+    return dict(line.split("=", 1) for line in path.read_text().splitlines())
 
 
 def report_with(reader, python_version: str = "3.13.13") -> dict[str, str]:
-    """Run ``report_setup`` as Stata would, with a replaced version reader."""
-    FakeMacro.values = {"python_version": python_version, **TESTED}
     with (
-        patch.dict(sys.modules, {"sfi": SimpleNamespace(Macro=FakeMacro)}),
+        TemporaryDirectory() as folder,
         patch.object(handoff, "read_pyxcore_install", reader),
+        patch.object(handoff, "python_version", return_value=python_version),
     ):
-        handoff.report_setup()
-    return FakeMacro.values
+        request, result, message, data = [Path(folder) / f for f in ("req", "res", "msg", "data")]
+        write_request(request, TESTED)
+        handoff.main(["check", str(request), str(result), str(message), str(data)])
+        return {**read_result(result), "detail": message.read_text().strip()}
 
 
 def command_code_lines(*, with_script: bool = False) -> list[str]:
@@ -210,37 +205,37 @@ class VersionReaderTests(unittest.TestCase):
 class ReportSetupTests(unittest.TestCase):
     def test_tested_library_is_reported_to_stata(self) -> None:
         values = report_with(lambda: ("0.9.0", "", TESTED["tested_pyxcore_archive"]))
-        self.assertEqual(values["handoff_failure"], "")
+        self.assertEqual(values["failure"], "")
         self.assertEqual(values["pyxcore_version"], "0.9.0")
         self.assertEqual(values["pyxcore_commit"], "")
         self.assertEqual(values["pyxcore_url"], TESTED["tested_pyxcore_archive"])
-        self.assertEqual((values["handoff_warning"], values["handoff_note"]), ("", ""))
+        self.assertEqual((values["warning"], values["note"]), ("", ""))
 
     def test_tested_commit_is_reported_to_stata(self) -> None:
         values = report_with(lambda: ("0.9.0", TESTED["tested_pyxcore_commit"], ""))
         self.assertEqual(values["pyxcore_commit"], TESTED["tested_pyxcore_commit"])
-        self.assertEqual((values["handoff_failure"], values["handoff_warning"]), ("", ""))
+        self.assertEqual((values["failure"], values["warning"]), ("", ""))
 
     def test_missing_library_is_reported_with_the_python_error(self) -> None:
         def reader() -> tuple[str, str, str]:
             raise ModuleNotFoundError("No module named 'py_xcore'")
 
         values = report_with(reader)
-        self.assertEqual(values["handoff_failure"], "pyxcore_missing")
-        self.assertEqual(values["handoff_detail"], "ModuleNotFoundError: No module named 'py_xcore'")
+        self.assertEqual(values["failure"], "pyxcore_missing")
+        self.assertEqual(values["detail"], "Python said: ModuleNotFoundError: No module named 'py_xcore'")
         self.assertEqual((values["pyxcore_version"], values["pyxcore_commit"],
                           values["pyxcore_url"]), ("", "", ""))
 
     def test_other_version_is_reported_as_untested(self) -> None:
         values = report_with(lambda: ("0.7.0", "abc", ""))
-        self.assertEqual(values["handoff_failure"], "pyxcore_untested")
+        self.assertEqual(values["failure"], "pyxcore_untested")
         self.assertEqual(values["pyxcore_version"], "0.7.0")
 
     def test_warning_and_note_reach_stata(self) -> None:
         values = report_with(lambda: ("0.9.0", "", ""), python_version="3.12.4")
-        self.assertEqual(values["handoff_failure"], "")
-        self.assertEqual(values["handoff_warning"], "source_unknown")
-        self.assertEqual(values["handoff_note"], "python_untested")
+        self.assertEqual(values["failure"], "")
+        self.assertEqual(values["warning"], "source_unknown")
+        self.assertEqual(values["note"], "python_untested")
 
     def test_unexpected_error_is_not_reported_as_a_planned_failure(self) -> None:
         def reader() -> tuple[str, str, str]:
@@ -248,10 +243,22 @@ class ReportSetupTests(unittest.TestCase):
 
         with self.assertRaises(KeyError):
             report_with(reader)
-        self.assertNotIn("handoff_failure", FakeMacro.values)
 
 
 class PackageFileTests(unittest.TestCase):
+    def test_manual_and_upgrade_notes_explain_library_search_paths(self) -> None:
+        for filename, sections in (
+            ("README.md", ("### Updating from", "### If setup is not available")),
+            ("stdata360.sthlp", ("{marker update}", "{marker manual}")),
+        ):
+            text = (PACKAGE_ROOT / filename).read_text(encoding="utf-8")
+            for heading in sections:
+                with self.subTest(filename=filename, heading=heading):
+                    section = re.split(r"\n(?:##|\{marker )", text.split(heading, 1)[1])[0]
+                    for phrase in ("python set userpath", "PYTHONPATH", "stdata360 setup",
+                                   "in the Python itself"):
+                        self.assertIn(phrase, " ".join(section.split()))
+
     def test_command_and_handoff_share_one_version(self) -> None:
         command = COMMAND_FILE.read_text(encoding="utf-8")
         header = re.search(r"^\*! version ([0-9.]+)", command, re.MULTILINE)
@@ -278,9 +285,10 @@ class PackageFileTests(unittest.TestCase):
         self.assertIn("stdata360_setup `macval(rest)'", command)
         self.assertIn("confirm new frame `macval(frame)'", command)
         self.assertNotRegex(command, r"stdata360_(check|get|setup) `rest'")
-        # Every use of the subcommand word goes through macval().
+        # Compare with macval() and report the raw word through Mata.
         self.assertNotIn("`subcommand'", command)
-        self.assertEqual(command.count("`macval(subcommand)'"), 5)
+        self.assertEqual(command.count("`macval(subcommand)'"), 4)
+        self.assertIn('st_local("subcommand")', command)
 
     def test_manifest_installs_the_three_package_files(self) -> None:
         manifest = (PACKAGE_ROOT / "stdata360.pkg").read_text(encoding="utf-8")
@@ -289,10 +297,10 @@ class PackageFileTests(unittest.TestCase):
         # net install skips .sh files, so the setup script is never listed (plan F8).
         self.assertNotIn("stdata360_setup.sh", manifest)
 
-    def test_version_is_0_3_0_in_all_four_places(self) -> None:
-        self.assertEqual(handoff.HANDOFF_VERSION, "0.3.0")
+    def test_version_is_0_4_0_in_all_four_places(self) -> None:
+        self.assertEqual(handoff.HANDOFF_VERSION, "0.4.0")
         command = COMMAND_FILE.read_text(encoding="utf-8")
-        self.assertRegex(command, r"^\*! version 0\.3\.0 ")
+        self.assertRegex(command, r"^\*! version 0\.4\.0 ")
 
     def test_own_return_codes_are_distinct_and_outside_stata_ranges(self) -> None:
         command = COMMAND_FILE.read_text(encoding="utf-8")
@@ -301,7 +309,7 @@ class PackageFileTests(unittest.TestCase):
             "python_unavailable", "python_unsupported", "handoff_unavailable",
             "pyxcore_missing", "pyxcore_untested", "download_failed", "transfer_failed",
             "setup_unavailable", "setup_failed", "python_other_started",
-            "request_refused", "no_data",
+            "request_refused", "no_data", "program_failed",
         ]))
         self.assertEqual(len(set(codes.values())), len(codes))
         # Existing codes keep their meaning; the setup codes follow them.
@@ -310,13 +318,11 @@ class PackageFileTests(unittest.TestCase):
             "handoff_unavailable": "8363", "pyxcore_missing": "8364",
             "pyxcore_untested": "8365", "download_failed": "8366", "transfer_failed": "8367",
             "setup_unavailable": "8368", "setup_failed": "8369", "python_other_started": "8370",
-            "request_refused": "8371", "no_data": "8372",
+            "request_refused": "8371", "no_data": "8372", "program_failed": "8373",
         })
 
-    def test_command_changes_no_permanent_setting(self) -> None:
-        # The only setting the command changes is Python, for the session, in
-        # one place (the switch to the private Python). The only outside
-        # program it runs is the setup script, in one place.
+    def test_command_changes_no_python_setting(self) -> None:
+        # Only the two launch lines and the setup script may run outside Stata.
         forbidden = re.compile(
             r"^(capture\s+|quietly\s+|noisily\s+)*"
             r"(set\s|python\s+set|sysdir\s|adopath\s|shell\b|xshell\b|winexec\b|!|net\s|ssc\s|"
@@ -324,7 +330,10 @@ class PackageFileTests(unittest.TestCase):
         )
         offending = [line for line in command_code_lines() if forbidden.search(line)]
         self.assertEqual(offending, [
-            "python set exec `\"`private'\"'",
+            'shell /bin/sh "`script\'" "`python_exec\'" "`handoff\'" "`mode\'" '
+            '"`request\'" "`result\'" "`message\'" "`data\'" "`log\'"',
+            'shell "`python_exec\'" -E -P -B -X utf8 "`handoff\'" "`mode\'" '
+            '"`request\'" "`result\'" "`message\'" "`data\'" >"`log\'" 2>&1',
             'shell /bin/sh "`script\'" "`status\'" "`home\'" "`private_python\'" '
             '"`pyxcore_archive\'" "`pyxcore_version\'" "`uv_installer\'" "`pyxcore_constraints\'"',
         ])
@@ -353,14 +362,9 @@ class PackageFileTests(unittest.TestCase):
                    "ftplib", "smtplib", "subprocess", "pip", "ensurepip", "venv", "os"}
         self.assertEqual(imported & refused, set())
 
-    def test_command_pastes_no_value_into_python_code(self) -> None:
-        # Values reach Python through locals that Python reads; a Python line
-        # in the command never expands a macro.
-        runs_python = re.compile(r"^((capture|noisily|quietly)\s+)*python\s*:")
-        python_lines = [line for line in command_code_lines() if runs_python.match(line)]
-        self.assertTrue(any("get_table()" in line for line in python_lines))
-        for line in python_lines:
-            self.assertNotIn("`", line)
+    def test_command_never_starts_stata_python(self) -> None:
+        for line in command_code_lines():
+            self.assertNotRegex(line, r"^(?:(?:capture|noisily|quietly)\s+)*python\s*:")
 
 
 # ---- stdata360 get ----------------------------------------------------------
@@ -372,12 +376,6 @@ REQUEST = {
     "key": "KEN.POP._T._T._T.PS.A",
     "start": "2015",
 }
-NAME_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}")
-
-
-def valid_name(name: str) -> bool:
-    """Stand-in for Stata's own judgement of a variable name, for plain words."""
-    return bool(NAME_PATTERN.fullmatch(name)) and name not in {"_N", "_n", "byte", "if", "in"}
 
 
 def table(names: list, rows: list[list]) -> "handoff.Table":
@@ -416,74 +414,10 @@ def text_data(names: list[str], rows: list[list[str | None]]):
     return data
 
 
-class FakeFrame:
-    """Stand-in for ``sfi.Frame``: frames kept in a dictionary."""
-
-    frames: dict[str, dict] = {}
-    fail_on_store = 0
-    stores = 0
-
-    def __init__(self, name: str) -> None:
-        self.name = name
-
-    @classmethod
-    def reset(cls, fail_on_store: int = 0) -> None:
-        cls.frames, cls.fail_on_store, cls.stores = {}, fail_on_store, 0
-
-    @classmethod
-    def create(cls, name: str) -> "FakeFrame":
-        if name in cls.frames:
-            raise SystemError("frame exists")
-        cls.frames[name] = {"rows": 0, "variables": []}
-        return cls(name)
-
-    def setObsTotal(self, rows: int) -> None:
-        self.frames[self.name]["rows"] = rows
-
-    def addVarStr(self, name: str, length: int) -> None:
-        rows = self.frames[self.name]["rows"]
-        self.frames[self.name]["variables"].append([name, length, [""] * rows])
-
-    def store(self, var: int, obs: None, val: list[str], selectvar: None = None) -> None:
-        FakeFrame.stores += 1
-        if FakeFrame.stores == FakeFrame.fail_on_store:
-            raise TypeError("failed to store the string value in the frame")
-        self.frames[self.name]["variables"][var][2] = list(val)
-
-
-class FakeToolkit:
-    """Stand-in for ``sfi.SFIToolkit``: keeps the error lines it is asked to show."""
-
-    printed: list[str] = []
-
-    @staticmethod
-    def isValidVariableName(name: str) -> bool:
-        return valid_name(name)
-
-    @classmethod
-    def errprintln(cls, text: str) -> None:
-        cls.printed.append(text)
-
-
-def get_with(client: StubClient, fail_on_store: int = 0) -> dict[str, str]:
-    """Run ``get_table`` as Stata would, with stand-ins for sfi and the client."""
-    FakeMacro.values = {**REQUEST, "copy_frame": "__000000"}
-    FakeToolkit.printed = []
-    FakeFrame.reset(fail_on_store)
-    sfi = SimpleNamespace(Macro=FakeMacro, Frame=FakeFrame, SFIToolkit=FakeToolkit)
-    with (
-        patch.dict(sys.modules, {"sfi": sfi}),
-        patch.object(handoff, "make_client", return_value=client) as factory,
-    ):
-        handoff.get_table()
-    factory.assert_called_once_with(REQUEST["endpoint"])
-    return FakeMacro.values
-
-
 class CheckTableTests(unittest.TestCase):
     def assert_refused(self, reason: str, names: list, rows: list[list]) -> str:
         with self.assertRaises(handoff.GetFailure) as refused:
-            handoff.check_table(table(names, rows), valid_name)
+            handoff.check_table(table(names, rows))
         self.assertEqual(refused.exception.failure, "transfer_failed")
         self.assertEqual(refused.exception.reason, reason)
         return "\n".join(refused.exception.lines)
@@ -491,17 +425,21 @@ class CheckTableTests(unittest.TestCase):
     def test_text_table_is_accepted_with_widths_in_bytes(self) -> None:
         widths = handoff.check_table(
             table(["CODE", "NAME", "EMPTY"], [["KEN", "Kényà", ""], ["A", "São Tomé", ""]]),
-            valid_name,
         )
         self.assertEqual(widths, [3, len("São Tomé".encode("utf-8")), 1])
 
     def test_table_with_columns_and_no_rows_is_accepted(self) -> None:
-        self.assertEqual(handoff.check_table(table(["CODE", "NOTE"], []), valid_name), [1, 1])
+        self.assertEqual(handoff.check_table(table(["CODE", "NOTE"], [])), [1, 1])
+
+    def test_broken_unicode_identifies_the_cell(self) -> None:
+        message = self.assert_refused("broken_unicode", ["CODE", "NOTE"],
+                                      [["a", "fine"], ["b", "\ud800"]])
+        self.assertIn("Column NOTE, row 2", message)
 
     def test_longest_text_is_counted_in_bytes(self) -> None:
         longest = "é" * 1022 + "a"
         self.assertEqual(len(longest.encode("utf-8")), handoff.MAX_TEXT_BYTES)
-        self.assertEqual(handoff.check_table(table(["LONG"], [[longest]]), valid_name), [2045])
+        self.assertEqual(handoff.check_table(table(["LONG"], [[longest]])), [2045])
         too_long = "é" * 1023
         self.assertLess(len(too_long), handoff.MAX_TEXT_BYTES)
         message = self.assert_refused("text_too_long", ["LONG"], [[too_long]])
@@ -524,7 +462,7 @@ class CheckTableTests(unittest.TestCase):
         self.assert_refused("not_text", ["VALUE"], [[None], [2.5]])
 
     def test_invalid_column_name_is_refused(self) -> None:
-        for name in ("OBS VALUE", "2bad", "_N", "", "a" * 33, 5):
+        for name in ("café", "OBS VALUE", "2bad", "_N", "", "a" * 33, 5):
             with self.subTest(name=name):
                 message = self.assert_refused("invalid_name", ["CODE", name], [["a", "b"]])
                 self.assertIn(repr(name), message)
@@ -534,8 +472,7 @@ class CheckTableTests(unittest.TestCase):
         for name in ("_all", "_skip", "_cons", "_b", "strL", "str5", "str2045", "with"):
             with self.subTest(name=name):
                 self.assert_refused("invalid_name", ["CODE", name], [["a", "b"]])
-        self.assertEqual(handoff.check_table(table(["string", "str", "withdrawn"], [["a", "b", "c"]]),
-                                             valid_name), [1, 1, 1])
+        self.assertEqual(handoff.check_table(table(["string", "str", "withdrawn"], [["a", "b", "c"]])), [1, 1, 1])
 
     def test_text_with_a_nul_character_is_refused(self) -> None:
         message = self.assert_refused("nul_character", ["CODE", "NOTE"], [["a", "x"], ["b", "KEN\x00extra"]])
@@ -544,7 +481,7 @@ class CheckTableTests(unittest.TestCase):
 
     def test_control_characters_and_spaces_other_than_nul_are_accepted(self) -> None:
         cells = [" lead", "trail ", "   ", "a\tb", "two\nlines", "a\rb", "\x01", "{brace}"]
-        widths = handoff.check_table(table(["TEXT"], [[cell] for cell in cells]), valid_name)
+        widths = handoff.check_table(table(["TEXT"], [[cell] for cell in cells]))
         self.assertEqual(widths, [max(len(cell.encode("utf-8")) for cell in cells)])
 
     def test_repeated_column_name_is_refused(self) -> None:
@@ -552,7 +489,7 @@ class CheckTableTests(unittest.TestCase):
         self.assertIn("CODE", message)
 
     def test_names_differing_only_in_case_are_distinct(self) -> None:
-        self.assertEqual(handoff.check_table(table(["code", "CODE"], [["a", "b"]]), valid_name), [1, 1])
+        self.assertEqual(handoff.check_table(table(["code", "CODE"], [["a", "b"]])), [1, 1])
 
 
 @unittest.skipUnless(find_spec("pandas") and find_spec("pyarrow"), "pandas with pyarrow is needed")
@@ -570,7 +507,7 @@ class ReadTableTests(unittest.TestCase):
         read = handoff.read_table(pd.DataFrame({"VALUE": [1.5, float("nan")]}))
         self.assertEqual(read.columns, [[1.5, None]])
         with self.assertRaises(handoff.GetFailure) as refused:
-            handoff.check_table(read, valid_name)
+            handoff.check_table(read)
         self.assertEqual(refused.exception.reason, "not_text")
 
     def test_table_with_no_rows(self) -> None:
@@ -734,65 +671,153 @@ class DownloadTests(unittest.TestCase):
 
 
 @unittest.skipUnless(find_spec("py_xcore") and find_spec("pyarrow"), "py-xcore with pyarrow is needed")
-class GetTableTests(unittest.TestCase):
-    def test_copies_the_table_and_reports_the_counts(self) -> None:
-        client = StubClient(data=text_data(["CODE", "NAME"], [["KEN", "Kényà"], ["A", ""]]))
-        values = get_with(client)
-        self.assertEqual(values["handoff_failure"], "")
-        self.assertEqual((values["table_rows"], values["table_columns"]), ("2", "2"))
-        self.assertEqual(FakeFrame.frames, {"__000000": {"rows": 2, "variables": [
-            ["CODE", 3, ["KEN", "A"]], ["NAME", 7, ["Kényà", ""]]]}})
-        self.assertEqual(client.calls[0][0], ("WB.DEC", "DF_WDI_POPULATION"))
-        self.assertEqual(client.closed, 1)
-        self.assertEqual(FakeToolkit.printed, [])
+class ProgramTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.request, self.result, self.message, self.data = [
+            self.root / f for f in ("req", "res", "msg", "data")]
+        self.argv = ["get", str(self.request), str(self.result), str(self.message), str(self.data)]
+        write_request(self.request, {**TESTED, **REQUEST})
+        self.reader = self.enterContext(patch.object(
+            handoff, "read_pyxcore_install", return_value=("0.9.0", "", "x=a\nb")))
+        self.client = StubClient()
+        self.factory = self.enterContext(patch.object(handoff, "make_client", return_value=self.client))
 
-    def test_no_data_stops_before_copy_checks(self) -> None:
-        data = text_data(["invalid name"], [])
-        data.index.name = "would fail the row label check"
-        client = StubClient(data=data)
+    def run_get(self, failure=""):
+        handoff.main(self.argv)
+        result = read_result(self.result)
+        self.assertEqual(result["failure"], failure)
+        self.assertEqual(result["status"], "error" if failure else "ok")
+        self.assertEqual(self.client.closed, 1)
+        return result
+
+    def test_text_categories_and_neutral_names(self):
+        import pandas as pd
+
+        longest = "é" * 1022 + "a"
+        self.client.data = pd.DataFrame({"class": pd.Categorical(["fox", "cat"]),
+                                         "NULL": ["", longest], "_se": ["  ", "a\nb"]})
+        options = {**REQUEST, "key": "a" * 5000, "agency": "$x\né=\x60'\\"}
+        write_request(self.request, {**TESTED, **options})
+        result = self.run_get()
+        self.assertEqual(result["pyxcore_url"], "x=a b")
+        self.assertEqual((result["table_rows"], result["table_columns"]), ("2", "3"))
+        self.assertEqual([result[f"name_{i}"] for i in (1, 2, 3)], ["class", "NULL", "_se"])
+        self.assertEqual([result[f"width_{i}"] for i in (1, 2, 3)], ["3", "2045", "3"])
+        frame = pd.read_stata(self.data, convert_categoricals=False)
+        self.assertEqual(list(frame.columns), ["v1", "v2", "v3"])
+        self.assertEqual(frame.values.tolist(), self.client.data.values.tolist())
+        self.assertEqual(self.client.calls, [((options["agency"], options["dataflow"]),
+                                             dict(key=options["key"], start_period="2015"))])
+        self.assertEqual(self.message.read_text(), "")
+
+    def test_failed_setup_prevents_download(self):
+        self.reader.return_value = ("0.7.0", "", "")
+        handoff.main(self.argv)
+        self.factory.assert_not_called()
+        self.assertEqual(read_result(self.result)["failure"], "pyxcore_untested")
+
+    def test_no_data_stops_before_copy_checks(self):
+        self.client.data = text_data(["invalid name"], [])
         with patch.object(handoff, "read_table") as read:
-            values = get_with(client)
+            self.run_get("no_data")
         read.assert_not_called()
-        self.assertEqual(values["handoff_failure"], "no_data")
-        self.assertEqual(FakeFrame.frames, {})
-        self.assertEqual(client.closed, 1)
-        self.assertEqual(FakeToolkit.printed, [
-            "stdata360: Data360 has no data for this request.",
-            "  The request is valid. Try other years in start(), or another key().",
-        ])
+        self.assertIn("Data360 has no data", self.message.read_text())
 
-    def test_failed_download_is_reported_with_the_library_error(self) -> None:
+    def test_bad_column_counts(self):
+        for n in (0, 32768):
+            with self.subTest(n=n), self.assertRaises(handoff.GetFailure) as caught:
+                handoff.check_table(handoff.Table(["a"] * n, [], 1))
+            self.assertEqual(caught.exception.reason, "column_count")
+
+    def test_bad_tables_leave_no_data_file(self):
+        import pandas as pd
+
+        self.client.data = pd.DataFrame(index=[0])
+        self.run_get("transfer_failed")
+        self.assertFalse(self.data.exists())
+        self.assertIn("32,767", self.message.read_text())
+
+    def test_missing_is_refused_before_writing(self):
+        self.client.data = text_data(["CODE", "NOTE"], [["a", None]])
+        self.run_get("transfer_failed")
+        self.assertFalse(self.data.exists())
+        self.assertIn("missing", self.message.read_text())
+
+    def test_failed_download(self):
         from py_xcore import ServiceUnavailableError
 
-        client = StubClient(error=ServiceUnavailableError(
-            "Service unavailable", url="https://x.invalid", server_message="{down}"))
-        values = get_with(client)
-        self.assertEqual(values["handoff_failure"], "download_failed")
-        self.assertEqual(FakeFrame.frames, {})
-        self.assertEqual(client.closed, 1)
-        # Braces are shown as braces, not read as Stata display codes.
-        self.assertIn("  py-xcore said: Service unavailable: {c -(}down{c )-}",
-                      FakeToolkit.printed)
+        self.client.error = ServiceUnavailableError(
+            "Service unavailable", url="https://x.invalid", server_message="{down}")
+        self.run_get("download_failed")
+        self.assertIn("py-xcore said: Service unavailable: {c -(}down{c )-}", self.message.read_text())
 
-    def test_refused_table_is_refused_before_any_frame_exists(self) -> None:
-        values = get_with(StubClient(data=text_data(["CODE", "NOTE"], [["a", None]])))
-        self.assertEqual(values["handoff_failure"], "transfer_failed")
-        self.assertEqual(FakeFrame.frames, {})
-        self.assertTrue(any("missing" in line for line in FakeToolkit.printed))
+    def test_request_refused(self):
+        from py_xcore import QueryError
 
-    def test_copy_that_fails_part_way_is_a_failed_transfer(self) -> None:
-        client = StubClient(data=text_data(["CODE", "NOTE"], [["a", "x"]]))
-        values = get_with(client, fail_on_store=2)
-        self.assertEqual(values["handoff_failure"], "transfer_failed")
-        self.assertTrue(any("TypeError: failed to store" in line for line in FakeToolkit.printed))
+        self.client.error = QueryError("bad request")
+        self.run_get("request_refused")
 
-    def test_unexpected_error_reaches_stata_as_a_python_error(self) -> None:
-        client = StubClient(error=KeyError("defect"))
+    def test_write_error_or_warning_is_a_failed_transfer(self):
+        import warnings
+
+        def warn(*args, **kwargs):
+            warnings.warn("changed a name", UserWarning)
+
+        self.client.data = text_data(["CODE"], [["KEN"]])
+        for cause in (OSError("full"), warn):
+            self.client.closed = 0
+            with self.subTest(cause=cause), patch("pandas.DataFrame.to_stata", side_effect=cause):
+                self.run_get("transfer_failed")
+                self.assertIn("Writing the Stata file failed", self.message.read_text())
+
+    def test_unexpected_error_leaves_no_result(self):
+        self.client.error = KeyError("defect")
         with self.assertRaises(KeyError):
-            get_with(client)
-        self.assertNotIn("handoff_failure", FakeMacro.values)
-        self.assertEqual(FakeFrame.frames, {})
-        self.assertEqual(client.closed, 1)
+            handoff.main(self.argv)
+        self.assertFalse(self.result.exists())
+        self.assertEqual(self.client.closed, 1)
+
+    def test_invalid_request_never_downloads(self):
+        raw = self.request.read_bytes()
+        for broken in (raw[:-1], raw + b"\0", raw.replace(b"key", b"bad"), b"\xff"):
+            self.request.write_bytes(broken)
+            with self.assertRaises(ValueError):
+                handoff.main(self.argv)
+        self.factory.assert_not_called()
+        self.assertFalse(self.result.exists())
+
+    @unittest.skipUnless(Path("/dev/fd").is_dir(), "needs a list of open files")
+    def test_result_appears_only_after_data_and_messages_are_closed(self):
+        # Stata reads the data once the result exists, so a file that is still
+        # open then could reach Stata cut short, with status=ok.
+        self.client.data = text_data(["CODE"], [["KEN"]])
+        publish, moments = Path.replace, []
+
+        def watch(source, target):
+            still_open = []
+            for number in os.listdir("/dev/fd"):
+                try:
+                    found = os.fstat(int(number))
+                except OSError:  # the listing's own entry is gone by now
+                    continue
+                still_open += [path.name for path in (self.data, self.message)
+                               if os.path.samestat(found, path.stat())]
+            moments.append((Path(target).exists(), still_open))
+            return publish(source, target)
+
+        with patch.object(Path, "replace", watch):
+            self.run_get()
+        self.assertEqual(moments, [(False, [])])
+
+    def test_failed_publication_removes_unfinished_result(self):
+        self.result.mkdir()
+        self.client.data = text_data(["CODE"], [["KEN"]])
+        with self.assertRaises(OSError):
+            handoff.main(self.argv)
+        self.assertFalse(list(self.root.glob("*.tmp")))
 
 
 class StataTextTests(unittest.TestCase):

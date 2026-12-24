@@ -1,0 +1,143 @@
+"""Run the installed handoff with a guarded client in a fresh Python."""
+
+import importlib.util
+import json
+import socket
+import sys
+from pathlib import Path
+
+SOURCES = {
+    "unknown": ("0.9.0", "", ""),
+    "commit": ("0.9.0", "0" * 40, ""),
+    "archive": ("0.9.0", "", "https://example.org/{bf:source}/py-xcore-0.9.0.zip"),
+    "tested_commit": ("0.9.0", "0c43e68c18578df5fde3b866a4aa9dc46110d86b", ""),
+    "get_untested": ("0.7.0", "abc", ""),
+    "untested": ("0.7.0", "abc", ""),
+}
+
+
+RESULT_EDITS = {
+    "bad_status": ("status=ok", "status=maybe"),
+    "bad_failure": ("status=ok\nfailure=", "status=error\nfailure=unknown"),
+    "unknown_key": ("status=ok", "status=ok\nextra=unexpected"),
+    "repeated_key": ("status=ok", "status=ok\nstatus=ok"),
+    "ok_failure": ("failure=", "failure=download_failed"),
+    "error_empty": ("status=ok", "status=error"),
+}
+
+
+def guard(record):
+    def refuse(*args, **kwargs):
+        record["network"] += 1
+        raise OSError("Offline pilot blocked a connection")
+
+    socket.getaddrinfo = socket.create_connection = refuse
+    socket.socket.connect = socket.socket.connect_ex = socket.socket.sendto = refuse
+
+    import py_xcore
+
+    def counted(original):
+        def create(self, *args, **kwargs):
+            record["real"] += 1
+            return original(self, *args, **kwargs)
+        return create
+
+    for client in {py_xcore.XcoreClient, py_xcore.SdmxClient}:
+        if "__init__" in vars(client):
+            client.__init__ = counted(client.__init__)
+
+
+def prove_guard():
+    record = {"network": 0, "real": 0}
+    guard(record)
+    import py_xcore
+
+    py_xcore.XcoreClient("http://localhost").close()
+    try:
+        socket.create_connection(("localhost", 9))
+    except OSError as error:
+        assert str(error) == "Offline pilot blocked a connection"
+    else:
+        raise AssertionError("Connection succeeded")
+    assert record["network"] == 1 and record["real"] > 0
+    print("PASS: client counted and deliberate connection blocked")
+
+
+def run(script, argv):
+    work = Path.cwd()
+    record = {"network": 0, "real": 0, "mode": argv[0], "script": script}
+    stub = None
+    try:
+        guard(record)
+        assert sys.flags.safe_path and sys.flags.ignore_environment
+        assert sys.flags.dont_write_bytecode and sys.flags.utf8_mode
+        assert Path(script).samefile(work / "plus/py/stdata360_handoff.py")
+        pending = work / "next.txt"
+        scenario = pending.read_text(encoding="utf-8").strip()
+        pending.unlink()
+        record["scenario"] = scenario
+        sys.path.insert(0, str(Path(__file__).parent))
+        import pilot_stubs
+        sys.path.pop(0)
+        spec = importlib.util.spec_from_file_location("stdata360_handoff", script)
+        handoff = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = handoff
+        spec.loader.exec_module(handoff)
+        stub = pilot_stubs.StubLibrary()
+        if scenario in SOURCES:
+            handoff.read_pyxcore_install = lambda: SOURCES[scenario]
+        elif scenario not in RESULT_EDITS and scenario not in (
+                "check", "damaged", "short_row", "short_column", "no_result",
+                "wrong_width", "numeric", "wrong_name", "log_text"):
+            stub.reset(scenario)
+        handoff.make_client = stub.factory
+        try:
+            handoff.main(argv)
+        except KeyboardInterrupt:
+            record["interrupted"] = True
+            raise
+        except (ValueError, KeyError) as error:
+            record["exception"] = repr(error)
+            raise
+        result, data = Path(argv[2]), Path(argv[4])
+        if scenario == "damaged":
+            data.write_bytes(b"damaged Stata file")
+        elif scenario in ("short_row", "short_column"):
+            import pandas as pd
+            table = pd.read_stata(data)
+            short = table.iloc[:-1] if scenario == "short_row" else table.iloc[:, :-1]
+            short.to_stata(data, write_index=False, version=118)
+        elif scenario == "no_result":
+            result.unlink()
+            print("discarded line\nline two\nline three\nline four\nline five\nlast line")
+        elif scenario == "log_text":
+            result.unlink()
+            print("literal {bf:words} " + chr(34) + chr(39) + " end")
+        elif scenario in RESULT_EDITS:
+            text = result.read_text(encoding="utf-8")
+            original, changed = RESULT_EDITS[scenario]
+            assert text.count(original) == 1
+            result.write_text(text.replace(original, changed), encoding="utf-8")
+        elif scenario in ("wrong_width", "numeric", "wrong_name"):
+            import pandas as pd
+            table = pd.read_stata(data)
+            if scenario == "wrong_width":
+                table["v1"] = "wide"
+            elif scenario == "numeric":
+                table["v1"] = pd.Series([1, 2, 3], dtype="int32")
+            else:
+                table.rename(columns={"v1": "other"}, inplace=True)
+            table.to_stata(data, write_index=False, version=118)
+        record["complete"] = True
+    finally:
+        if stub is not None:
+            record.update(factory=stub.factory_calls, requests=stub.data_calls, closed=stub.closed)
+        with (work / "calls.jsonl").open("a", encoding="utf-8") as stream:
+            print(json.dumps(record), file=stream)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--prove-guard"]:
+        prove_guard()
+    else:
+        run(sys.argv[1], sys.argv[2:])
