@@ -1,27 +1,24 @@
 """Python handoff for the Stata command stdata360.
 
-The Stata command calls the functions in this file. The file only asks the
-installed py-xcore library and passes results to Stata. It contacts no service
-itself, installs no software and holds no Data360 rule (``stdata360 setup``, in
-the ado-file, is the part that installs).
-
-Stata and this file talk through Stata locals, read and written with Stata's
-Python tools (``sfi``). ``sfi`` exists only inside Stata, so it is imported
-inside the functions that Stata calls. The other functions run in plain Python.
+Stata runs this file as a separate program. Only py-xcore contacts Data360.
+The result file tells Stata when the messages and data are ready to read.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+import sys
+import warnings
+from pathlib import Path
+from platform import python_version
 from dataclasses import dataclass
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, distribution
 from typing import Any
 
 # Must equal the version of stdata360.ado. The command compares the two.
-HANDOFF_VERSION = "0.3.0"
+HANDOFF_VERSION = "0.4.0"
 
 PYXCORE_MODULE = "py_xcore"
 PYXCORE_DISTRIBUTION = "py-xcore"
@@ -140,45 +137,6 @@ def assess_setup(
     major_minor = ".".join(python_version.split(".")[:2])
     note = "" if major_minor == tested_python else "python_untested"
     return SetupAssessment(failure="", warning=warning, note=note)
-
-
-def report_setup() -> None:
-    """Tell Stata which py-xcore is installed and whether it is the tested one.
-
-    Called by ``stdata360 check``. Reads the Stata locals ``python_version``,
-    ``tested_python``, ``tested_pyxcore_version``, ``tested_pyxcore_commit``
-    and ``tested_pyxcore_archive``. Writes the locals ``handoff_failure``
-    (``pyxcore_missing``, ``pyxcore_untested`` or empty), ``handoff_detail``,
-    ``pyxcore_version``, ``pyxcore_commit``, ``pyxcore_url``,
-    ``handoff_warning`` and ``handoff_note``.
-
-    Only a library that cannot be imported is caught here. Any other error is
-    a defect and reaches Stata as its own Python error.
-    """
-    from sfi import Macro
-
-    try:
-        version, commit, url = read_pyxcore_install()
-    except ImportError as error:
-        results = {"handoff_failure": "pyxcore_missing",
-                   "handoff_detail": f"{type(error).__name__}: {error}"}
-    else:
-        assessment = assess_setup(
-            python_version=Macro.getLocal("python_version"),
-            pyxcore_version=version,
-            pyxcore_commit=commit,
-            pyxcore_url=url,
-            tested_python=Macro.getLocal("tested_python"),
-            tested_pyxcore_version=Macro.getLocal("tested_pyxcore_version"),
-            tested_pyxcore_commit=Macro.getLocal("tested_pyxcore_commit"),
-            tested_pyxcore_archive=Macro.getLocal("tested_pyxcore_archive"),
-        )
-        results = {"handoff_failure": assessment.failure, "pyxcore_version": version,
-                   "pyxcore_commit": commit, "pyxcore_url": url,
-                   "handoff_warning": assessment.warning, "handoff_note": assessment.note}
-    for name in ("handoff_failure", "handoff_detail", "pyxcore_version", "pyxcore_commit",
-                 "pyxcore_url", "handoff_warning", "handoff_note"):
-        Macro.setLocal(name, results.get(name, ""))
 
 
 # ---- Download and transfer (stdata360 get) ----------------------------------
@@ -318,14 +276,13 @@ def _refuse(reason: str, detail: str) -> GetFailure:
     ])
 
 
-def check_table(table: Table, is_valid_name: Callable[[str], bool]) -> list[int]:
+def check_table(table: Table) -> list[int]:
     """Check that the table can be copied into Stata exactly, as text.
 
     Pilot rule: complete text columns only. Nothing is renamed or converted.
 
     Args:
         table: The table from ``read_table``.
-        is_valid_name: Stata's own judgement of a new variable name.
 
     Returns:
         The width of each column in bytes, at least 1: the text variable
@@ -334,9 +291,11 @@ def check_table(table: Table, is_valid_name: Callable[[str], bool]) -> list[int]
     Raises:
         GetFailure: ``transfer_failed``, with the first reason found.
     """
+    if not 1 <= len(table.names) <= 32767:
+        raise _refuse("column_count", "The table must have between 1 and 32,767 columns.")
     seen: set[str] = set()
     for name in table.names:
-        if (not isinstance(name, str) or not is_valid_name(name)
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,31}", name)
                 or name in RESERVED_NAMES or re.fullmatch(r"str[0-9]+", name)):
             raise _refuse("invalid_name",
                           f"The column name {name!r} is not a valid Stata variable name.")
@@ -366,28 +325,18 @@ def check_table(table: Table, is_valid_name: Callable[[str], bool]) -> list[int]
     return widths
 
 
-def copy_table(frame_name: str, table: Table, widths: list[int]) -> None:
-    """Create the frame ``frame_name`` and copy the checked table into it.
+def write_table(path: Path, table: Table) -> None:
+    """Keep categories as text and protect names that pandas would change."""
+    import pandas as pd
 
-    Only errors raised by Stata's own tools (``sfi``) are caught here, and
-    they mean a failed transfer. The list of columns is built before, so an
-    error in this file's own code is not mistaken for a failed copy.
-    """
-    from sfi import Frame
-
-    plan = list(enumerate(zip(table.names, widths, table.columns, strict=True)))
+    columns = {f"v{i}": cells for i, cells in enumerate(table.columns, 1)}
     try:
-        frame = Frame.create(frame_name)
-        frame.setObsTotal(table.rows)
-        for index, (name, width, cells) in plan:
-            frame.addVarStr(name, width)
-            if table.rows:
-                frame.store(index, None, cells)
-    except Exception as error:  # only Stata's copy calls are inside this block
-        raise GetFailure("transfer_failed", "copy_failed", [
-            "stdata360: the copy into a frame failed part-way, so no frame was made.",
-            f"  Stata's Python tools reported: {type(error).__name__}: {error}",
-        ]) from error
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            data = pd.DataFrame(columns, dtype=object)
+            data.to_stata(path, write_index=False, version=118)
+    except Exception as error:
+        raise _refuse("write_failed", f"Writing the Stata file failed: {error}") from error
 
 
 def stata_text(text: str) -> str:
@@ -395,39 +344,78 @@ def stata_text(text: str) -> str:
     return text.translate({ord("{"): "{c -(}", ord("}"): "{c )-}"})
 
 
-def get_table() -> None:
-    """Download one table and copy it into a new frame with a temporary name.
+SETTINGS = ("tested_python", "tested_pyxcore_version", "tested_pyxcore_commit",
+            "tested_pyxcore_archive")
+OPTIONS = ("endpoint", "agency", "dataflow", "key", "start")
 
-    Called by ``stdata360 get``. Reads the Stata locals ``endpoint``,
-    ``agency``, ``dataflow``, ``key``, ``start`` and ``copy_frame`` (the
-    temporary frame name). Values are read, never pasted into code.
 
-    On success, writes the locals ``handoff_failure`` (empty), ``table_rows``
-    and ``table_columns``. On a planned failure, shows the error text and
-    writes its name to ``handoff_failure``;
-    no frame is made, except a partly filled temporary frame, which Stata
-    drops when the command ends. Any other error reaches Stata as its own
-    Python error.
-    """
-    from sfi import Macro, SFIToolkit
+def read_request(mode: str, path: Path) -> dict[str, str]:
+    """Require the exact fields, including a terminator after the last value."""
+    names = {"check": SETTINGS, "get": SETTINGS + OPTIONS}[mode]
+    parts = path.read_bytes().decode("utf-8").split("\0")
+    if parts.pop() != "" or len(parts) != 2 * len(names) or tuple(parts[::2]) != names:
+        raise ValueError("Incomplete or invalid stdata360 request")
+    return dict(zip(names, parts[1::2], strict=True))
 
-    request = {name: Macro.getLocal(name)
-               for name in ("endpoint", "agency", "dataflow", "key", "start")}
+
+def get_table(request: dict[str, str], path: Path) -> dict[str, str]:
+    data = download(**{name: request[name] for name in OPTIONS})
+    if len(data.index) == 0:
+        raise GetFailure("no_data", "no_rows", [
+            "stdata360: Data360 has no data for this request.",
+            "  The request is valid. Try other years in start(), or another key().",
+        ])
+    table = read_table(data)
+    widths = check_table(table)
+    write_table(path, table)
+    result = {"table_rows": str(table.rows), "table_columns": str(len(widths))}
+    for i, (name, width) in enumerate(zip(table.names, widths, strict=True), 1):
+        result[f"name_{i}"] = name
+        result[f"width_{i}"] = str(width)
+    return result
+
+
+def main(argv: list[str]) -> None:
+    """Publish a result only after closing every file that Stata will read."""
+    mode, request_file, result_file, message_file, data_file = argv
+    request = read_request(mode, Path(request_file))
+    result = dict(status="ok", failure="", python_version=python_version(),
+                  pyxcore_version="", pyxcore_commit="", pyxcore_url="", warning="", note="")
+    lines = []
     try:
-        data = download(**request)
-        if len(data.index) == 0:
-            raise GetFailure("no_data", "no_rows", [
-                "stdata360: Data360 has no data for this request.",
-                "  The request is valid. Try other years in start(), or another key().",
-            ])
-        table = read_table(data)
-        widths = check_table(table, SFIToolkit.isValidVariableName)
-        copy_table(Macro.getLocal("copy_frame"), table, widths)
-    except GetFailure as failure:
-        for line in failure.lines:
-            SFIToolkit.errprintln(stata_text(line))
-        Macro.setLocal("handoff_failure", failure.failure)
-        return
-    Macro.setLocal("handoff_failure", "")
-    Macro.setLocal("table_rows", str(table.rows))
-    Macro.setLocal("table_columns", str(len(table.names)))
+        version, commit, url = read_pyxcore_install()
+    except ImportError as error:
+        result["failure"] = "pyxcore_missing"
+        lines = [f"  Python said: {type(error).__name__}: {error}"]
+    else:
+        result.update(pyxcore_version=version, pyxcore_commit=commit, pyxcore_url=url)
+        assessment = assess_setup(
+            python_version=result["python_version"], pyxcore_version=version,
+            pyxcore_commit=commit, pyxcore_url=url, **{key: request[key] for key in SETTINGS},
+        )
+        result.update(failure=assessment.failure, warning=assessment.warning, note=assessment.note)
+        if mode == "get" and not assessment.failure:
+            try:
+                result.update(get_table(request, Path(data_file)))
+            except GetFailure as error:
+                result["failure"] = error.failure
+                lines = error.lines
+
+    if result["failure"]:
+        result["status"] = "error"
+    Path(message_file).write_text("".join(stata_text(line) + "\n" for line in lines),
+                                  encoding="utf-8")
+    path = Path(result_file)
+    pending = path.with_name(path.name + ".tmp")
+    try:
+        with pending.open("w", encoding="utf-8") as output:
+            for key, value in result.items():
+                output.write(key + "=" + re.sub(r"[\r\n]", " ", value) + "\n")
+        pending.replace(path)
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        raise
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
