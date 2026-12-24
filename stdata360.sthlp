@@ -336,8 +336,10 @@ the full path of the Python from step 1.
 {pmore}
 The first address is the zip file of py-xcore's release 0.9.0 on GitHub.
 The address after {cmd:-c} gives {cmd:uv} the list of tested library versions.
-The Python must be able to load py-xcore without {cmd:PYTHONPATH}, a setting
-that adds folders where Python looks for libraries.
+The separate program ignores two settings that add folders where
+Python looks for libraries: {cmd:PYTHONPATH} and Stata's
+{cmd:python set userpath}. Install py-xcore in the Python itself, or use
+{cmd:stdata360 setup}.
 
 {phang}
 3. Point Stata to that Python. Type the line below with the full path of the
@@ -371,6 +373,12 @@ skip setup if your check passes.
 {pstd}
 If a do-file uses {cmd:r(switched)} or {cmd:r(restart_needed)}, delete those
 lines. Version 0.4.0 no longer returns those results.
+
+{pstd}
+If you set up Python by hand: the separate program ignores two settings that
+add folders where Python looks for libraries: {cmd:PYTHONPATH} and Stata's
+{cmd:python set userpath}. Install py-xcore in the Python itself, or use
+{cmd:stdata360 setup}.
 
 
 {marker examples}{...}
@@ -655,8 +663,8 @@ o The production service.
 o Other datasets and other frequencies.
 
 {phang}
-o Pressing Break during a download. Break is the key or button that stops a
-running command.
+o Pressing Break in the Stata window during a download. The terminal test
+uses Ctrl-C to stop the command.
 
 {phang}
 o Opening this help page in the Stata window with {cmd:help stdata360}. It has

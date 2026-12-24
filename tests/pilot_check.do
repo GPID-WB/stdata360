@@ -78,6 +78,9 @@ pilot_assert_message `"`message'"' "`expected_endpoint'"
 pilot_assert_message `"`message'"' "The setup is ready"
 
 // The check takes no arguments and no options, and a subcommand is needed.
+pilot_capture `"`message'"' stdata360 {bf:unknown}
+assert r(rc) == 198
+pilot_assert_message `"`message'"' "{bf:unknown}"
 capture noisily stdata360 check, verbose
 assert _rc == 198
 capture noisily stdata360 check now
@@ -129,7 +132,7 @@ if "`pilot_scenario'" == "source_warning" {
     pilot_assert_message `"`message'"' "`expected_commit'"
 
     // Another archive address.
-    local other_url "https://example.org/py-xcore-0.9.0.zip"
+    local other_url "https://example.org/{bf:source}/py-xcore-0.9.0.zip"
     pilot_child archive
     pilot_capture `"`message'"' stdata360 check
     assert r(rc) == 0

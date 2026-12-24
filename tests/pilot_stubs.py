@@ -92,6 +92,17 @@ def text_data(names: list[str], rows: list[list[str | None]]) -> Any:
 
 def scenario_data(scenario: str) -> Any:
     """The made-up table the stand-in returns for a scenario."""
+    if scenario == "interrupt":
+        import os
+        import time
+
+        Path("download.pid").write_text(str(os.getpid()), encoding="ascii")
+        time.sleep(120)
+        raise AssertionError("The test did not interrupt the download")
+    if scenario == "too_many":
+        import pandas as pd
+
+        return pd.DataFrame([["a"] * 6000], columns=[f"col{i}" for i in range(6000)])
     if scenario == "number_column":
         import pandas as pd
 
@@ -158,7 +169,7 @@ class StubLibrary:
 
     def reset(self, scenario: str) -> None:
         """Choose what the next client returns, and forget earlier calls."""
-        if scenario not in ERRORS and scenario not in TABLES and scenario != "number_column":
+        if scenario not in ERRORS and scenario not in TABLES and scenario not in ("number_column", "too_many", "interrupt"):
             raise ValueError(f"Unknown scenario: {scenario}")
         self.scenario = scenario
         self.factory_calls: list[tuple[tuple, dict]] = []

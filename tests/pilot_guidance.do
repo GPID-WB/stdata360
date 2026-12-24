@@ -77,6 +77,10 @@ assert r(initialized) == 0
 // ---- Python outside the supported range ----
 if inlist("`pilot_scenario'", "unsupported_python", "unsupported_python_started") {
     // The session's Python must really be outside the range.
+    if "`pilot_old_version'" == "1" {
+        assert real(word(subinstr("`found_version'", ".", " ", .), 1)) == 3
+        assert real(word(subinstr("`found_version'", ".", " ", .), 2)) < 11
+    }
     assert !inlist(substr("`found_version'", 1, 5), "3.11.", "3.12.", "3.13.", "3.14.")
     local started = ("`pilot_scenario'" == "unsupported_python_started")
     if `started' {

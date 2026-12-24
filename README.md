@@ -42,6 +42,8 @@ The full help is in Stata: `help stdata360`.
 
 Install the package again with `replace`, then type `stdata360 check` in the same session. Version 0.4.0 uses the private Python completed by the earlier setup, so you can skip setup if your check passes. If a do-file uses `r(switched)` or `r(restart_needed)`, delete those lines. Version 0.4.0 no longer returns those results.
 
+If you set up Python by hand: the separate program ignores two settings that add folders where Python looks for libraries: `PYTHONPATH` and Stata's `python set userpath`. Install `py-xcore` in the Python itself, or use `stdata360 setup`.
+
 ## Setup
 
 On a Mac, type in Stata:
@@ -95,7 +97,7 @@ Set up Python by hand, once:
    uv pip install --python "/full/path/to/new-folder/bin/python" 'py-xcore @ https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip' -c https://github.com/tonyfujs/py-xcore/releases/download/v0.9.0/constraints.txt
    ```
 
-   The first address is the zip file of `py-xcore`'s release 0.9.0 on GitHub. The address after `-c` gives `uv` the list of tested library versions. The Python must be able to load `py-xcore` without `PYTHONPATH`, a setting that adds folders where Python looks for libraries.
+   The first address is the zip file of `py-xcore`'s release 0.9.0 on GitHub. The address after `-c` gives `uv` the list of tested library versions. The separate program ignores two settings that add folders where Python looks for libraries: `PYTHONPATH` and Stata's `python set userpath`. Install `py-xcore` in the Python itself, or use `stdata360 setup`.
 
 3. Point Stata to that Python and check the setup:
 
@@ -174,7 +176,7 @@ Not verified:
 - `stdata360 setup` on an Intel Mac, and behind a proxy or a company network.
 - Python from Anaconda or from the operating system.
 - The production service, other datasets and other frequencies.
-- Pressing Break during a download.
+- Pressing Break in the Stata window during a download. The terminal test uses Ctrl-C.
 - Opening `help stdata360` in the Stata window.
 
 ## Open decisions
@@ -188,18 +190,19 @@ Two decisions are still open with the project team. For each one the pilot uses 
 
 ## Run the pilot checks
 
-This is for people who work on the package. The test runner `tests/run_pilot_checks.py` starts fresh Stata sessions, usually in batch mode (Stata run from the terminal, with no windows). The `hosted` case starts Stata inside another Python, as the Stata MCP does. Each pilot session starts outside the repository, installs the package into a throwaway folder, and changes no permanent Stata or Python setting. Each session also gets `STDATA360_HOME`, a folder inside the run folder, as stdata360's folder: your own private Python in `~/.local/share/stdata360` never affects a check and is never changed. Where a case needs a complete private Python without downloads, the runner uses a stand-in linked to the tested Python's environment. It checks after each case that this environment is intact. The `regression` case reruns earlier checks from the repository root and then moves its log into the run folder. It needs the test environment `.venv` from the next section. From the project root:
+This is for people who work on the package. The test runner `tests/run_pilot_checks.py` starts fresh Stata sessions, usually in batch mode (Stata run from the terminal, with no windows). The `hosted` case starts Stata inside another Python, as the Stata MCP does. Each pilot session starts outside the repository, installs the package into a throwaway folder, and changes no permanent Stata or Python setting. Each session also gets `STDATA360_HOME`, a folder inside the run folder, as stdata360's folder: your own private Python in `~/.local/share/stdata360` never affects a check and is never changed. Where a case needs a complete private Python without downloads, the runner uses a stand-in linked to the tested Python's environment. It checks after each case that this environment is intact. The `regression` case reruns earlier checks from the repository root and writes its log in the run folder. It needs the test environment `.venv` from the next section. From the project root:
 
 ``` sh
 .venv/bin/python -B tests/run_pilot_checks.py --case all --stata "/Applications/StataNow/StataMP.app/Contents/MacOS/stata-mp" --python .venv/bin/python --bare-python "/path/to/python-without-py-xcore" --unsupported-python "/path/to/python-3.15" --run-dir "/path/to/new-run-folder"
 ```
 
-- `--case`: one or more of `install`, `check`, `guidance`, `get-offline`, `regression`, `setup-offline`, `sessions`, `hosted`, `get-live`, `setup-live`, or `all`. `setup-offline` runs `stdata360 setup` from an installed copy with a stand-in `uv` (no downloads). `sessions` checks which Python is used under different Stata session settings. `get-live` and `setup-live` need `--live`. `setup-live` uses about 270 MB of disk space in the run folder.
+- `--case`: one or more of `install`, `check`, `guidance`, `get-offline`, `get-preserve`, `regression`, `setup-offline`, `sessions`, `hosted`, `get-live`, `setup-live`, or `all`. `get-offline` checks the returned table and failures with empty memory. `get-preserve` repeats the failures with data in memory and checks comparisons with a reference. `setup-offline` runs `stdata360 setup` from an installed copy with a stand-in `uv` (no downloads). `sessions` checks which Python is used under different Stata session settings. `get-live` and `setup-live` need `--live`. `setup-live` uses about 270 MB of disk space in the run folder.
 - `--stata`: the Stata program that runs in batch mode. The path above is an example for StataNow MP on macOS.
 - `--python`: the tested Python, with `py-xcore` 0.9.0 and its tested libraries. It must be the Python of a virtual environment, such as `.venv/bin/python`.
 - `--run-dir`: a new empty folder outside the repository. The runner refuses any other folder. Use a new folder for every run.
 - `--source`: the folder or web address to install from. The default is this repository.
 - `--bare-python` and `--unsupported-python`: a supported Python without `py-xcore`, and a Python outside 3.11 to 3.14. The `guidance` case needs both. The `sessions` case needs `--unsupported-python`. The example uses Python 3.15 for it.
+- `--old-python` optionally points to Python 3 below 3.11. Without it the runner reports that the lower limit was not tested.
 - `--live` and `--reference`: see below.
 
 The runner prints one line per check (`ok` or `NOT ok`) and a last line that starts with `RESULT:`. Trust these lines, not Stata: batch Stata reports success even when a do-file fails. The run folder keeps the logs, `results.json` and `environment.json`, which also records the versions of `py-xcore`, pysdmx, pandas, pyarrow, numpy and httpx in the tested Python. The `-B` stops Python from writing cache files into the repository.

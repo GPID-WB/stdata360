@@ -1,5 +1,5 @@
 // Pilot check: stdata360 get with a stand-in for the py-xcore client.
-// Started by tests/run_pilot_checks.py --case get-offline, which sets the
+// Started by tests/run_pilot_checks.py --case get-offline or get-preserve, which sets the
 // pilot_* locals, the throwaway install folder and the tested Python for this
 // session only. Not meant to be run by hand. No scenario uses the network.
 //   main     a made-up text table becomes a frame that mirrors it; edge cases
@@ -8,7 +8,7 @@
 //   compare  the comparison with a reference rejects each kind of difference
 version 16
 do `"`pilot_tests'/pilot_common.do"'
-assert inlist("`pilot_scenario'", "main", "errors", "compare")
+assert inlist("`pilot_scenario'", "main", "errors", "errors_data", "compare")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
@@ -361,7 +361,7 @@ if "`pilot_scenario'" == "main" {
 }
 
 // ---- errors: nothing is left behind, and each failure has its own code -------
-if "`pilot_scenario'" == "errors" {
+if inlist("`pilot_scenario'", "errors", "errors_data") {
     local phrase_number_column "is not text"
     local phrase_missing_cell "missing cell"
     local phrase_too_long "2046 bytes"
@@ -370,79 +370,77 @@ if "`pilot_scenario'" == "errors" {
     local phrase_nul_cell "NUL character"
     local phrase_reserved_name "not a valid Stata variable name"
     local phrase_row_labels "row labels"
-    foreach memory in none data {
-        if "`memory'" == "data" {
-            // The second round: data in memory and a second frame.
-            quietly set obs 3
-            generate long pilot_id = _n
-            frame create pilot_other
-            frame pilot_other {
-                quietly set obs 2
-                generate str5 pilot_text = "keep"
-            }
+    if "`pilot_scenario'" == "errors_data" {
+        // The second round: data in memory and a second frame.
+        quietly set obs 3
+        generate long pilot_id = _n
+        frame create pilot_other
+        frame pilot_other {
+            quietly set obs 2
+            generate str5 pilot_text = "keep"
         }
-        else {
-            quietly frames dir
-            assert "`r(frames)'" == "default" & c(N) == 0 & c(k) == 0
-        }
-
-        local phrase_unknown_code "REF_AREA has no code XXX in dataset DF_WDI_POPULATION."
-        local phrase_refused_key "Check agency(), dataflow(), key() and start()."
-        local phrase_not_found "Data360 has no dataset DF_WDI_POPULATION in agency WB.DEC."
-        local phrase_bad_request "The service did not accept the request. Check key() and start()."
-        foreach scenario in unknown_code refused_key not_found bad_request {
-            pilot_get_fails, scenario(`scenario') code(`code_request_refused') file(`"`message'"')
-            pilot_assert_message `"`message'"' "the request has a mistake, so nothing was downloaded."
-            pilot_assert_message `"`message'"' "`phrase_`scenario''"
-            pilot_assert_message `"`message'"' "py-xcore said:"
-            if "`scenario'" == "unknown_code" {
-                pilot_assert_message `"`message'"' "Codes must match exactly, including capital letters."
-            }
-        }
-        pilot_get_fails, scenario(no_rows) code(`code_no_data') file(`"`message'"')
-        pilot_assert_message `"`message'"' "Data360 has no data for this request."
-        pilot_assert_message `"`message'"' "The request is valid. Try other years in start(), or another key()."
-
-        local status_forbidden 403
-        local status_service_unavailable 503
-        foreach scenario in forbidden service_unavailable {
-            pilot_get_fails, scenario(`scenario') code(`code_download_failed') file(`"`message'"')
-            pilot_assert_message `"`message'"' "The service answered with status `status_`scenario''."
-            pilot_assert_message `"`message'"' "Your request may be fine. Check your internet connection and try again later."
-        }
-        pilot_assert_message `"`message'"' "py-xcore said: Service unavailable: stand-in outage"
-
-        // A table that cannot be copied exactly: transfer_failed, no frame made.
-        foreach scenario in number_column missing_cell too_long invalid_name repeated_name ///
-            nul_cell reserved_name row_labels {
-            pilot_get_fails, scenario(`scenario') code(`code_transfer_failed') file(`"`message'"')
-            pilot_assert_message `"`message'"' "`phrase_`scenario''"
-            pilot_assert_message `"`message'"' "Nothing was created"
-        }
-
-        // Damage the actual file or shorten it after the handoff wrote its counts.
-        pilot_get_fails, scenario(damaged) code(`code_transfer_failed') file(`"`message'"')
-        pilot_assert_message `"`message'"' "the table could not be copied exactly"
-        pilot_assert_message `"`message'"' "Nothing was created"
-        foreach part in column row {
-            pilot_get_fails, scenario(short_`part') code(`code_transfer_failed') file(`"`message'"')
-            pilot_assert_message `"`message'"' "the copy is incomplete"
-            if "`part'" == "column" pilot_assert_message `"`message'"' "3 rows and 3 columns"
-            else pilot_assert_message `"`message'"' "2 rows and 4 columns"
-        }
-
-        foreach scenario in bad_status bad_failure no_result {
-            pilot_get_fails, scenario(`scenario') code(`code_python_error') file(`"`message'"')
-            pilot_assert_message `"`message'"' "the separate Python program did not return a usable result."
-        }
-        pilot_assert_message `"`message'"' "line two line three line four line five last line"
-        assert strpos(fileread(`"`message'"'), "discarded line") == 0
-
-        pilot_get_fails, scenario(value_error) code(`code_python_error') file(`"`message'"')
-        pilot_assert_message `"`message'"' "ValueError: stand-in: the key is not valid"
-        pilot_get_fails, scenario(key_error) code(`code_python_error') file(`"`message'"')
-        pilot_assert_message `"`message'"' "KeyError"
     }
+    else {
+        quietly frames dir
+        assert "`r(frames)'" == "default" & c(N) == 0 & c(k) == 0
+    }
+
+    local phrase_unknown_code "REF_AREA has no code XXX in dataset DF_WDI_POPULATION."
+    local phrase_refused_key "Check agency(), dataflow(), key() and start()."
+    local phrase_not_found "Data360 has no dataset DF_WDI_POPULATION in agency WB.DEC."
+    local phrase_bad_request "The service did not accept the request. Check key() and start()."
+    foreach scenario in unknown_code refused_key not_found bad_request {
+        pilot_get_fails, scenario(`scenario') code(`code_request_refused') file(`"`message'"')
+        pilot_assert_message `"`message'"' "the request has a mistake, so nothing was downloaded."
+        pilot_assert_message `"`message'"' "`phrase_`scenario''"
+        pilot_assert_message `"`message'"' "py-xcore said:"
+        if "`scenario'" == "unknown_code" {
+            pilot_assert_message `"`message'"' "Codes must match exactly, including capital letters."
+        }
+    }
+    pilot_get_fails, scenario(no_rows) code(`code_no_data') file(`"`message'"')
+    pilot_assert_message `"`message'"' "Data360 has no data for this request."
+    pilot_assert_message `"`message'"' "The request is valid. Try other years in start(), or another key()."
+
+    local status_forbidden 403
+    local status_service_unavailable 503
+    foreach scenario in forbidden service_unavailable {
+        pilot_get_fails, scenario(`scenario') code(`code_download_failed') file(`"`message'"')
+        pilot_assert_message `"`message'"' "The service answered with status `status_`scenario''."
+        pilot_assert_message `"`message'"' "Your request may be fine. Check your internet connection and try again later."
+    }
+    pilot_assert_message `"`message'"' "py-xcore said: Service unavailable: stand-in outage"
+
+    // A table that cannot be copied exactly: transfer_failed, no frame made.
+    foreach scenario in number_column missing_cell too_long invalid_name repeated_name ///
+        nul_cell reserved_name row_labels {
+        pilot_get_fails, scenario(`scenario') code(`code_transfer_failed') file(`"`message'"')
+        pilot_assert_message `"`message'"' "`phrase_`scenario''"
+        pilot_assert_message `"`message'"' "Nothing was created"
+    }
+
+    // Damage the actual file or shorten it after the handoff wrote its counts.
+    pilot_get_fails, scenario(damaged) code(`code_transfer_failed') file(`"`message'"')
+    pilot_assert_message `"`message'"' "the table could not be copied exactly"
+    pilot_assert_message `"`message'"' "Nothing was created"
+    foreach part in column row {
+        pilot_get_fails, scenario(short_`part') code(`code_transfer_failed') file(`"`message'"')
+        pilot_assert_message `"`message'"' "the copy is incomplete"
+        if "`part'" == "column" pilot_assert_message `"`message'"' "3 rows and 3 columns"
+        else pilot_assert_message `"`message'"' "2 rows and 4 columns"
+    }
+
+    foreach scenario in bad_status bad_failure no_result {
+        pilot_get_fails, scenario(`scenario') code(`code_python_error') file(`"`message'"')
+        pilot_assert_message `"`message'"' "the separate Python program did not return a usable result."
+    }
+    pilot_assert_message `"`message'"' "line two line three line four line five last line"
+    assert strpos(fileread(`"`message'"'), "discarded line") == 0
+
+    pilot_get_fails, scenario(value_error) code(`code_python_error') file(`"`message'"')
+    pilot_assert_message `"`message'"' "ValueError: stand-in: the key is not valid"
+    pilot_get_fails, scenario(key_error) code(`code_python_error') file(`"`message'"')
+    pilot_assert_message `"`message'"' "KeyError"
     pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
     exit
 }

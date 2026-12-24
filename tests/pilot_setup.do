@@ -72,7 +72,7 @@ if "`pilot_scenario'" == "messages" {
     pilot_installed_programs, ado(`"`pilot_plus'/s/stdata360.ado"') ///
         copy(`"`pilot_work'/programs.do"') ///
         names(stdata360_settings stdata360_fail stdata360_private_python ///
-        stdata360_guidance stdata360_guidance_easiest stdata360_setup_script)
+        stdata360_guidance stdata360_guidance_easiest stdata360_text stdata360_setup_script)
     // The script that Stata itself writes equals the reference copy, byte for
     // byte: Stata's own reading of the escaped lines, not a re-implementation.
     stdata360_setup_script `"`pilot_work'/written_setup.sh"'
@@ -122,7 +122,7 @@ if "`pilot_scenario'" == "messages" {
     pilot_assert_message `"`message'"' "Easiest: type stdata360 setup"
     pilot_assert_message `"`message'"' `"uv pip install --python "/opt/other/bin/python" 'py-xcore @ `archive'' -c `constraints'"'
     program drop stdata360_settings stdata360_fail stdata360_private_python ///
-        stdata360_guidance stdata360_guidance_easiest stdata360_setup_script
+        stdata360_guidance stdata360_guidance_easiest stdata360_text stdata360_setup_script
     pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
     exit
 }

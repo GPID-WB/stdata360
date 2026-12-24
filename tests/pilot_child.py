@@ -9,10 +9,20 @@ from pathlib import Path
 SOURCES = {
     "unknown": ("0.9.0", "", ""),
     "commit": ("0.9.0", "0" * 40, ""),
-    "archive": ("0.9.0", "", "https://example.org/py-xcore-0.9.0.zip"),
+    "archive": ("0.9.0", "", "https://example.org/{bf:source}/py-xcore-0.9.0.zip"),
     "tested_commit": ("0.9.0", "0c43e68c18578df5fde3b866a4aa9dc46110d86b", ""),
     "get_untested": ("0.7.0", "abc", ""),
     "untested": ("0.7.0", "abc", ""),
+}
+
+
+RESULT_EDITS = {
+    "bad_status": ("status=ok", "status=maybe"),
+    "bad_failure": ("status=ok\nfailure=", "status=error\nfailure=unknown"),
+    "unknown_key": ("status=ok", "status=ok\nextra=unexpected"),
+    "repeated_key": ("status=ok", "status=ok\nstatus=ok"),
+    "ok_failure": ("failure=", "failure=download_failed"),
+    "error_empty": ("status=ok", "status=error"),
 }
 
 
@@ -76,12 +86,16 @@ def run(script, argv):
         stub = pilot_stubs.StubLibrary()
         if scenario in SOURCES:
             handoff.read_pyxcore_install = lambda: SOURCES[scenario]
-        elif scenario not in ("check", "damaged", "short_row", "short_column",
-                              "bad_status", "bad_failure", "no_result"):
+        elif scenario not in RESULT_EDITS and scenario not in (
+                "check", "damaged", "short_row", "short_column", "no_result",
+                "wrong_width", "numeric", "wrong_name", "log_text"):
             stub.reset(scenario)
         handoff.make_client = stub.factory
         try:
             handoff.main(argv)
+        except KeyboardInterrupt:
+            record["interrupted"] = True
+            raise
         except (ValueError, KeyError) as error:
             record["exception"] = repr(error)
             raise
@@ -96,13 +110,24 @@ def run(script, argv):
         elif scenario == "no_result":
             result.unlink()
             print("discarded line\nline two\nline three\nline four\nline five\nlast line")
-        elif scenario in ("bad_status", "bad_failure"):
+        elif scenario == "log_text":
+            result.unlink()
+            print("literal {bf:words} " + chr(34) + chr(39) + " end")
+        elif scenario in RESULT_EDITS:
             text = result.read_text(encoding="utf-8")
-            if scenario == "bad_status":
-                text = text.replace("status=ok", "status=maybe")
+            original, changed = RESULT_EDITS[scenario]
+            assert text.count(original) == 1
+            result.write_text(text.replace(original, changed), encoding="utf-8")
+        elif scenario in ("wrong_width", "numeric", "wrong_name"):
+            import pandas as pd
+            table = pd.read_stata(data)
+            if scenario == "wrong_width":
+                table["v1"] = "wide"
+            elif scenario == "numeric":
+                table["v1"] = pd.Series([1, 2, 3], dtype="int32")
             else:
-                text = text.replace("status=ok\nfailure=", "status=error\nfailure=unknown")
-            result.write_text(text, encoding="utf-8")
+                table.rename(columns={"v1": "other"}, inplace=True)
+            table.to_stata(data, write_index=False, version=118)
         record["complete"] = True
     finally:
         if stub is not None:

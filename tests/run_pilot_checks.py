@@ -22,7 +22,7 @@ Example:
         --stata <stata program> --python <tested python> \
         --run-dir <new empty folder outside the repository>
 
-Cases: install, check, guidance, get-offline, regression, setup-offline,
+Cases: install, check, guidance, get-offline, get-preserve, regression, setup-offline,
 sessions and hosted run offline; get-live and setup-live need --live (setup-live downloads
 uv's Python and py-xcore, about 270 MB, into the run folder).
 
@@ -87,6 +87,7 @@ class Context:
     reference: str | None
     live: bool
     token: str
+    old_python: str | None = None
 
     @property
     def source_is_web(self) -> bool:
@@ -98,7 +99,7 @@ class Session:
     """One fresh Stata session that runs one scenario of a test do-file.
 
     ``python`` names the interpreter the session selects: ``tested``, ``bare``,
-    ``unsupported``, ``private`` (the session's private Python path),
+    ``unsupported``, ``old``, ``private`` (the session's private Python path),
     ``default`` (no choice: Stata's own setting), or ``none`` (Stata is started
     with an emptied PATH, so it finds no Python at all). ``expect_failure`` is
     the failure label that must appear in the log when the session is meant to
@@ -107,8 +108,9 @@ class Session:
     ``home`` is the session's ``STDATA360_HOME``, relative to the case folder;
     empty means ``<session>/home``. ``private`` asks the runner to build a
     stand-in private Python there first: ``ready`` (complete), ``unready``
-    (no ready file) or ``ready-no-exec`` (ready file, but no ``bin/python``). ``environment`` adds settings to the session's
-    environment.
+    (no ready file), ``ready-no-exec`` (no ``bin/python``), ``child`` (guarded
+    client), or ``deferred`` (guard enabled only after live requests).
+    ``environment`` adds settings to the session's environment.
     """
 
     name: str
@@ -208,6 +210,73 @@ def run_stata(ctx: Context, folder: Path, do_name: str, *, empty_path: bool = Fa
     return log.read_text(encoding="utf-8", errors="replace")
 
 
+def run_terminal(ctx: Context, folder: Path, home: Path) -> str:
+    """Interrupt a real foreground download, then retry in the same terminal."""
+    import pty
+    import select
+    import signal
+
+    env = session_environment(home, {"TERM": "dumb"})
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(folder)
+        os.execve(ctx.stata, [ctx.stata, "-q"], env)
+    output = bytearray()
+    started = folder / "download.pid"
+    child = None
+
+    def wait_until(done, seconds=60):
+        deadline = time.monotonic() + seconds
+        while not done():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Terminal Stata timed out")
+            if select.select([fd], [], [], 0.1)[0]:
+                block = os.read(fd, 65536)
+                if not block:
+                    raise OSError("Stata closed the terminal")
+                output.extend(block)
+
+    def stopped():
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+    try:
+        wait_until(lambda: output.endswith(b". "))
+        os.write(fd, b"quietly do session.do\n")
+        wait_until(lambda: (folder / "next.txt").is_file() and output.endswith(b". "))
+        os.write(fd, b"capture noisily stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) "
+                     b"key(KEN.POP._T._T._T.PS.A) start(2015) frame(interrupted)\n")
+        wait_until(lambda: started.exists() and started.stat().st_size)
+        child = int(started.read_text(encoding="ascii"))
+        os.write(fd, b"\x03")
+        wait_until(lambda: b"^C" in output and output.endswith(b". ") and stopped(), 15)
+        os.write(fd, b"pilot_resume `=_rc'\n")
+        wait_until(lambda: b"Break returned" in output and output.endswith(b". "))
+        os.write(fd, b"exit, clear\n")
+        # Drain the terminal while Stata closes it. EOF is normal here.
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and select.select([fd], [], [], 1)[0]:
+            block = os.read(fd, 65536)
+            if not block:
+                break
+            output.extend(block)
+    except OSError as error:
+        output.extend(str(error).encode())
+    finally:
+        (folder / "session.log").write_bytes(output)
+        os.close(fd)
+        if not os.waitpid(pid, os.WNOHANG)[0]:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+    return output.decode(errors="replace")
+
+
 def run_hosted(ctx: Context, folder: Path, home: Path) -> str:
     """Start Stata inside Python before poisoning the separate program's environment."""
     utilities = next(parent / "utilities" for parent in Path(ctx.stata).parents
@@ -233,7 +302,7 @@ stata.run("do session.do")
 def session_python(ctx: Context, session: Session, home: Path) -> str | None:
     """Return the interpreter path a session selects, or None for ``none`` and ``default``."""
     paths = {"tested": ctx.python, "bare": ctx.bare_python,
-             "unsupported": ctx.unsupported_python, "none": None, "default": None,
+             "unsupported": ctx.unsupported_python, "old": ctx.old_python, "none": None, "default": None,
              "private": str(home / "python" / "bin" / "python")}
     if session.python not in paths:
         raise ValueError(f"Unknown session Python: {session.python}")
@@ -306,7 +375,10 @@ def check_calls(folder: Path) -> str:
         count = int(mode == "get" and scenario != "get_untested")
         if call["network"] or call["real"] or call["mode"] != mode:
             return f"Unexpected call: {call}"
-        if not call.get("complete") and scenario not in ("value_error", "key_error"):
+        if scenario == "interrupt":
+            if not call.get("interrupted"):
+                return "The stand-in did not receive the interrupt"
+        elif not call.get("complete") and scenario not in ("value_error", "key_error"):
             return f"Child failed: {call}"
         if (len(call["factory"]), len(call["requests"]), call["closed"]) != (count,) * 3:
             return f"Unexpected client, request or close count: {call}"
@@ -426,7 +498,9 @@ def run_session(ctx: Context, case_name: str, session: Session) -> Outcome:
         say(f"[{name}] FAILURE: {error}")
         return Outcome(name, False, str(error))
     started = time.monotonic()
-    if case_name == "hosted":
+    if session.scenario == "interrupt":
+        log = run_terminal(ctx, folder, home)
+    elif case_name == "hosted":
         log = run_hosted(ctx, folder, home)
     else:
         log = run_stata(ctx, folder, wrapper.name, empty_path=session.python == "none",
@@ -630,6 +704,11 @@ def check_case(ctx: Context) -> list[Outcome]:
     guard = Outcome("check/guard", proof.returncode == 0, (proof.stdout or proof.stderr).strip())
     return [guard] + run_sessions(ctx, "check", [
         Session("tested", "pilot_check.do", "tested", private="child"),
+        Session("braces", "pilot_check.do", "tested", private="child",
+                home="braces/h{bf:X}"),
+        Session("launcher", "pilot_check.do", "tested", private="child",
+                environment={"__PYVENV_LAUNCHER__": ctx.bare_python or "/usr/bin/python3",
+                             "PYTHONEXECUTABLE": ctx.bare_python or "/usr/bin/python3"}),
         Session("python-first", "pilot_check.do", "python_first", private="child"),
         Session("source-warning", "pilot_check.do", "source_warning", private="child"),
     ])
@@ -644,14 +723,24 @@ def guidance_case(ctx: Context) -> list[Outcome]:
     if previous.returncode or b'HANDOFF_VERSION = "0.3.0"' not in previous.stdout:
         return [Outcome("guidance/old-handoff", False, "Need local history at 96e6711")]
     old.write_bytes(previous.stdout)
-    return run_sessions(ctx, "guidance", [
+    older = []
+    if ctx.old_python:
+        older.append(Session("old-python", "pilot_guidance.do", "unsupported_python",
+                             python="old", values={"old_version": "1"}))
+    else:
+        say("[guidance/old-python] SKIPPED: supply --old-python below 3.11.")
+    return run_sessions(ctx, "guidance", older + [
+        *[Session(scenario, "pilot_boundary.do", scenario, private="child")
+          for scenario in ("bad_text", "unsafe_path", "too_many", "wrong_width",
+                           "numeric", "wrong_name", "log_text")],
         Session("no-python", "pilot_guidance.do", "no_python", python="none"),
         Session("unsupported-python", "pilot_guidance.do", "unsupported_python",
                 python="unsupported"),
         Session("unsupported-python-started", "pilot_guidance.do",
                 "unsupported_python_started", python="unsupported"),
         Session("pyxcore-missing", "pilot_guidance.do", "pyxcore_missing", python="bare"),
-        Session("pyxcore-untested", "pilot_guidance.do", "pyxcore_untested", private="child"),
+        Session("pyxcore-untested", "pilot_guidance.do", "pyxcore_untested", private="child",
+                home="pyxcore-untested/h{bf:private}"),
         Session("handoff-mismatch", "pilot_guidance.do", "handoff_mismatch", private="child",
                 values={"old": str(old)}),
         Session("handoff-missing", "pilot_guidance.do", "handoff_missing", private="child"),
@@ -664,6 +753,14 @@ def get_offline_case(ctx: Context) -> list[Outcome]:
     return run_sessions(ctx, "get-offline", [
         Session("main", "pilot_get_offline.do", "main", private="child"),
         Session("errors", "pilot_get_offline.do", "errors", private="child"),
+    ])
+
+
+@case("get-preserve")
+def get_preserve_case(ctx: Context) -> list[Outcome]:
+    """Repeat all failures with data in memory, then compare against references."""
+    return run_sessions(ctx, "get-preserve", [
+        Session("errors-data", "pilot_get_offline.do", "errors_data", private="child"),
         Session("compare", "pilot_get_offline.do", "compare", private="child"),
     ])
 
@@ -715,6 +812,9 @@ def sessions_case(ctx: Context) -> list[Outcome]:
     """Private and manual choices leave Stata's own Python alone."""
     fake_home = ctx.run_dir / "sessions" / "default-home" / "fake home"
     return run_sessions(ctx, "sessions", [
+        *[Session(scenario, "pilot_boundary.do", scenario, private="child")
+          for scenario in ("unknown_key", "repeated_key", "ok_failure", "error_empty")],
+        Session("break", "pilot_break.do", "interrupt", private="child"),
         Session("private-used", "pilot_sessions.do", "private_used", python="unsupported",
                 private="child"),
         Session("private-used-spaces", "pilot_sessions.do", "private_used", python="unsupported",
@@ -918,6 +1018,7 @@ def parse_arguments(arguments: list[str] | None = None) -> Namespace:
                         help="Folder or web address to install from (default: this repository)")
     parser.add_argument("--bare-python", help="Supported Python without py-xcore")
     parser.add_argument("--unsupported-python", help="Python outside the supported range")
+    parser.add_argument("--old-python", help="Optional Python below 3.11")
     parser.add_argument("--reference", help="Reference CSV made in the same hour (live case)")
     parser.add_argument("--live", action="store_true", help="Also run cases that need the service")
     return parser.parse_args(arguments)
@@ -953,7 +1054,7 @@ def main(arguments: list[str] | None = None) -> int:
         stata=absolute(options.stata), python=absolute(options.python), run_dir=run_dir,
         source=source, bare_python=absolute(options.bare_python),
         unsupported_python=absolute(options.unsupported_python),
-        reference=absolute(options.reference), live=options.live,
+        old_python=absolute(options.old_python), reference=absolute(options.reference), live=options.live,
         token=secrets.token_hex(8),
     )
     requested = list(CASES) if "all" in options.case else list(dict.fromkeys(options.case))

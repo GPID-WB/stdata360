@@ -315,7 +315,13 @@ def check_table(table: Table) -> list[int]:
             if "\x00" in value:
                 raise _refuse("nul_character", f"Column {name}, row {row}: the text holds a NUL "
                                                "character, which a Stata text variable cannot hold.")
-        sizes = [len(value.encode("utf-8")) for value in cells]
+        sizes = []
+        for row, value in enumerate(cells, 1):
+            try:
+                sizes.append(len(value.encode("utf-8")))
+            except UnicodeEncodeError as error:
+                raise _refuse("broken_unicode", f"Column {name}, row {row}: the text contains "
+                                               "invalid Unicode.") from error
         width = max(sizes, default=0)
         if width > MAX_TEXT_BYTES:
             raise _refuse("text_too_long",

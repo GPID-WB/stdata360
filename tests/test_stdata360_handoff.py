@@ -245,6 +245,19 @@ class ReportSetupTests(unittest.TestCase):
 
 
 class PackageFileTests(unittest.TestCase):
+    def test_manual_and_upgrade_notes_explain_library_search_paths(self) -> None:
+        for filename, sections in (
+            ("README.md", ("### Updating from", "### If setup is not available")),
+            ("stdata360.sthlp", ("{marker update}", "{marker manual}")),
+        ):
+            text = (PACKAGE_ROOT / filename).read_text(encoding="utf-8")
+            for heading in sections:
+                with self.subTest(filename=filename, heading=heading):
+                    section = re.split(r"\n(?:##|\{marker )", text.split(heading, 1)[1])[0]
+                    for phrase in ("python set userpath", "PYTHONPATH", "stdata360 setup",
+                                   "in the Python itself"):
+                        self.assertIn(phrase, " ".join(section.split()))
+
     def test_command_and_handoff_share_one_version(self) -> None:
         command = COMMAND_FILE.read_text(encoding="utf-8")
         header = re.search(r"^\*! version ([0-9.]+)", command, re.MULTILINE)
@@ -271,9 +284,10 @@ class PackageFileTests(unittest.TestCase):
         self.assertIn("stdata360_setup `macval(rest)'", command)
         self.assertIn("confirm new frame `macval(frame)'", command)
         self.assertNotRegex(command, r"stdata360_(check|get|setup) `rest'")
-        # Every use of the subcommand word goes through macval().
+        # Compare with macval() and report the raw word through Mata.
         self.assertNotIn("`subcommand'", command)
-        self.assertEqual(command.count("`macval(subcommand)'"), 5)
+        self.assertEqual(command.count("`macval(subcommand)'"), 4)
+        self.assertIn('st_local("subcommand")', command)
 
     def test_manifest_installs_the_three_package_files(self) -> None:
         manifest = (PACKAGE_ROOT / "stdata360.pkg").read_text(encoding="utf-8")
@@ -415,6 +429,11 @@ class CheckTableTests(unittest.TestCase):
 
     def test_table_with_columns_and_no_rows_is_accepted(self) -> None:
         self.assertEqual(handoff.check_table(table(["CODE", "NOTE"], [])), [1, 1])
+
+    def test_broken_unicode_identifies_the_cell(self) -> None:
+        message = self.assert_refused("broken_unicode", ["CODE", "NOTE"],
+                                      [["a", "fine"], ["b", "\ud800"]])
+        self.assertIn("Column NOTE, row 2", message)
 
     def test_longest_text_is_counted_in_bytes(self) -> None:
         longest = "é" * 1022 + "a"
