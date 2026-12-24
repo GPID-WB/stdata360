@@ -48,6 +48,30 @@ tags: [stata, python, py-xcore, separate-program, stata-mcp]
 7. **Same data rule as today:** complete text columns only. One small difference: column names may use only plain letters, digits and `_`, at most 32 characters. Today Stata judges the name and also accepts accented letters.
 8. **Windows** gets its own start line, written but not run, and the documents say so, as they do today. Step 5 tests it.
 
+Added after the independent review of this plan (23 Dec 2026):
+
+9. **Tables that cannot be a useful frame** are refused with 8367: a table with rows but no columns, and more columns than the file format holds (32,767). Version 0.3.0 made a frame with rows and no variables in the first case. Data360 is not expected to send either.
+
+## Rules between the files
+
+Both sides follow these rules. The code and the tests use them as they are.
+
+**Start.** The launcher script takes: Python, handoff file, mode (`check` or `get`), request, result, message, data, log. It runs `exec "$1" -E -P -B -X utf8 "$2" "$3" "$4" "$5" "$6" "$7"` with all output in the log. The handoff file has `main(argv)`, where `argv` is the five values from mode to data, and calls it only when it is run as a program.
+
+**Who owns the files.** Stata deletes a temporary file when the program that made it ends, and a called program does not see its caller's locals. So `check` and `get` each make their own temporary names, write their own request and read their own result. They pass only paths to `stdata360_run`. Every path is new for each command, so an old result cannot be read as a new one.
+
+**Request.** UTF-8; each name and each value ends with a zero byte. Names, in this order: `tested_python`, `tested_pyxcore_version`, `tested_pyxcore_commit`, `tested_pyxcore_archive`; for `get` also `endpoint`, `agency`, `dataflow`, `key`, `start`. Any other content is an error.
+
+**Version of the handoff file.** Before the start, Stata reads the file and looks for the line `HANDOFF_VERSION = "<version>"`. Missing file, unreadable file or another version: 8363. This is needed because the 0.3.0 file, run as a program, does nothing and says nothing.
+
+**Result.** UTF-8 lines `key=value`, split at the first `=`. Keys: `status` (`ok` or `error`), `failure`, `python_version`, `pyxcore_version`, `pyxcore_commit`, `pyxcore_url`, `warning`, `note`; after a good `get` also `table_rows`, `table_columns` and `name_1`, `width_1`, `name_2`, ... Line breaks in a value become spaces. The program closes the data and message files first, then writes the result under another name in the same folder, and renames it as its last act. It removes that other file if it fails. Stata reads the data only after `status=ok`. No file, no valid `status`, or a failure name that stdata360 does not know: 8373.
+
+**Names and text in the data file.** The program builds a new table from the checked Python values, every column `dtype=object`, with the neutral names `v1`, `v2`, ... Stata renames them to the checked names. Two facts make this necessary: pandas writes a column of categories as numbers without a warning, and it changes names that Stata accepts, such as `class`, `NULL` and `_se`.
+
+**Messages.** Text from outside (py-xcore's words, the log's last five lines) is escaped once with the brace rule of `stata_text()` and printed line by line with Mata's `errprintf("%s\n", ...)`. It is never pasted into a Stata command: a double quote followed by an apostrophe breaks `display`, even with `macval()`.
+
+**Codes for a failed copy.** 8367 when the program reports that it cannot write the data file, or when `append`, a rename or a count fails in Stata. 8373 when there is no result to trust. The 8373 message starts: "stdata360: the separate Python program did not return a usable result."
+
 ## Requirements
 
 | ID | Requirement | Source |
@@ -66,29 +90,26 @@ tags: [stata, python, py-xcore, separate-program, stata-mcp]
 ### 1. Make `stdata360_handoff.py` a program
 
 - **Requirements**: R3, R4, R5, R6
-- **Files**: `stdata360_handoff.py`, `tests/test_stdata360_handoff.py`
+- **Files**: `stdata360_handoff.py`, `tests/test_stdata360_handoff.py`, the version line of `stdata360.sthlp` and `stdata360.pkg`
 - **Details**:
-  - Called as `stdata360_handoff.py check|get <request> <result> <message> <data>`.
-  - `<request>`: UTF-8 name and value pairs, each ended by a zero byte. It holds the expected version, the tested versions and, for `get`, the endpoint and the four query values.
-  - `<result>`: `key=value` lines, one line per value, written to a second name and renamed as the last act. No result file means the program failed. A planned failure is a result, with its name in `failure`.
-  - `<message>`: the error lines to show, already escaped with `stata_text()`.
-  - `check`: compare the versions, then read and assess py-xcore. `get`: the same assessment first, then download, check the table, write `<data>`.
+  - Called as the section "Rules between the files" says, with `main(argv)`.
+  - `check`: read and assess py-xcore. `get`: the same assessment first, then download, check the table, write `<data>`.
   - Keep `download_failure()`, `download()`, `make_client()`, `read_table()`, `assess_setup()` and `read_pyxcore_install()`. `check_table()` gets the plain name rule (decision 7).
-  - Replace `copy_table()` with a function that writes the `.dta` with pandas (version 118), text columns only, no row labels. Turn a pandas warning into a failure, so that no renaming passes in silence.
-  - Remove every use of `sfi`. Raise the version to 0.4.0.
-- **Test Scenarios**: a good table; empty cells and 2,045 bytes; each planned failure; a request file cut short; a result path that cannot be written.
+  - Replace `copy_table()` with a function that writes the `.dta` with pandas (version 118) from the checked values, as the rules say. Any pandas warning is a failure. Keep every check of today before writing: pandas changes missing values and zero bytes in silence.
+  - Remove every use of `sfi`. Raise the version to 0.4.0 in all four places (ado-file, handoff, help file, `stdata360.pkg`).
+- **Test Scenarios**: a good table; a column of categories; the names `class`, `NULL` and `_se`; no columns; empty cells and 2,045 bytes; each planned failure; a request file cut short; a result path that cannot be written.
 - **Tests**: `.venv/bin/python -B -m unittest tests.test_stdata360_handoff`
-- **Acceptance criteria**: the tests pass, and `grep sfi stdata360_handoff.py` finds nothing.
+- **Acceptance criteria**: `grep sfi stdata360_handoff.py` finds nothing. The Python tests also compare the ado-file with the handoff, so they pass only when steps 1 to 3 are done together.
 
 ### 2. Start the program from Stata
 
 - **Requirements**: R1, R2, R3, R6, R7
 - **Files**: `stdata360.ado`, `stdata360.pkg`
 - **Details**:
-  - One new program, `stdata360_run`, used by `check` and `get`: choose the Python (decision 2), check its version range when it is not the private one, find `stdata360_handoff.py` on the ado-path, expand `~`, write the request, start the program, read the result.
+  - One new program, `stdata360_run`, used by `check` and `get`: choose the Python (decision 2), check its version range when it is not the private one, find `stdata360_handoff.py` on the ado-path, expand a leading `~`, check the handoff version, start the program. The caller writes the request and reads the result (rules above).
   - The start: a temporary `/bin/sh` script that runs `exec "$1" -E -P -B -X utf8 ...` and sends all output to a temporary log. The shell line holds only paths. Refuse a path with a double quote, `$`, a backtick, a backslash or a line break, as setup does. On Windows, a direct line (decision 8) that allows backslashes.
-  - The request is written with one-line Mata statements that leave no Mata names behind, and no Mata functions (they vanish after `mata clear`).
-  - No result file: 8373, with the last lines of the log.
+  - The request is written with one-line Mata statements that leave no Mata names behind, and no Mata functions (they vanish after `mata clear`). File handles are closed on every way out.
+  - The supported range is checked before the start for a Python that Stata is set to. For the private Python, setup fixes the version.
 - **Test Scenarios**: Python not started; another Python started; no Python in Stata at all; ado folder with a space, an apostrophe or `~`; Python that crashes at once.
 - **Tests**: step 4
 - **Acceptance criteria**: no `python:` line and no `python set exec` command is left in the package's code. Only `python query`, and message text that shows a command, remain.
@@ -99,8 +120,9 @@ tags: [stata, python, py-xcore, separate-program, stata-mcp]
 - **Files**: `stdata360.ado`
 - **Details**:
   - `check`: same report; drop `r(switched)`.
-  - `get`: same checks before any download; one program start for the setup check and the download together. Then `append` the file into the temporary frame, compare the counts with the result, and rename the frame.
-  - Messages: remove "restart Stata" where it is no longer true, in `stdata360_guidance` and at the end of setup. Setup keeps 8370 as in decision 4. A failed private Python is rebuilt with `stdata360 setup`, with no restart.
+  - `get`: same checks before any download; one program start for the setup check and the download together. Then `append` the file into the temporary frame, compare the counts, check that every column is fixed-width text, rename the columns, and give columns narrower than 9 the format `%9s`, as today.
+  - The frame gets its final name as the last act. That rename and the returned results are protected from Break (`nobreak`); before them, Break leaves nothing behind and gives code 1.
+  - Messages: remove "restart Stata" where it is no longer true, in `stdata360_guidance` and at the end of setup. Setup keeps 8370 as in decision 4. A failed private Python is rebuilt with `stdata360 setup`, with no restart, except when Stata itself is running that Python: then setup still stops with 8370 and asks for a restart. A restart is also still needed to change the Python of Stata by hand after it has started.
 - **Test Scenarios**: Kenya; an existing frame; each failure code; data in memory unchanged and still marked as before.
 - **Tests**: step 4
 - **Acceptance criteria**: R3 to R5 hold in the tests of step 4.
@@ -113,12 +135,15 @@ tags: [stata, python, py-xcore, separate-program, stata-mcp]
 - **Files**: `tests/pilot_*.do`, `tests/pilot_stubs.py`, `tests/run_pilot_checks.py`, one new file `tests/pilot_child.py`
 - **Details**:
   - Today the tests replace the py-xcore client inside Stata's Python. New way: the stand-in private Python starts the real `stdata360_handoff.py` with a stand-in client, and records the calls in a file. The package itself gets no test switch.
+  - The offline guards move with the work: they sit in the stand-in program and are set before py-xcore is loaded, they stop any outside connection, and one test proves that they do. Each session must leave a fresh record of its calls, also after an error.
+  - Tests that start Stata's own Python keep the plain links to the tested Python.
   - Every scenario of today keeps a test, or the report says why it no longer applies.
   - Rename the case `switch` to `sessions`: Python not started; another Python started; no Python; half-built private Python; Python by hand; settings unchanged.
   - New case `hosted`: Stata started inside another Python with `pystata`, with wrong `PYTHONHOME` and `PYTHONPATH`. `check` and `get` must work.
-  - New scenarios: 8373; frame with no file name and marked as not saved; no Mata names left behind; `~` in the ado-path.
+  - New scenarios: 8373; frame with no file name and marked as not saved; no Mata names left behind; `~` in the ado-path; a real 0.3.0 handoff file next to the new ado-file (8363); a damaged data file (8367); a table of categories; the names `class` and `_se`.
+  - `hosted` must not let the runner choose Stata's Python first. With version 0.3.0 it must fail with 8370, not with another error.
 - **Test Scenarios**: as listed.
-- **Tests**: `tests/run_pilot_checks.py --case all`
+- **Tests**: `tests/run_pilot_checks.py --case all`. The `install` case also reads the help file, so it passes only after step 5.
 - **Acceptance criteria**: all cases pass, and the `hosted` case fails with version 0.3.0.
 
 ### 5. Documents
@@ -153,12 +178,13 @@ Plain Python tests for each function; Stata tests in batch mode with a stand-in 
 
 | Risk | Mitigation |
 |---|---|
-| Wrong or changed cells without any error | Compare every cell in the tests and with the live reference; check counts before the frame gets its name; treat pandas warnings as failures |
+| Wrong or changed cells without any error | The data file is built from checked text only; Stata checks that every column is text; compare every cell in the tests and with the live reference; check counts before the frame gets its name |
 | The new tests check less than the old ones | A list that matches each old scenario to its new test; deliberate errors must be caught |
 | `get` is slower: about 2.7 seconds against 1.3 in the first trial | One program start for each command; report the measured time |
 | Windows start line is wrong | Marked as not run in the documents; tested in step 5, before colleagues get it |
 | Someone's do-file uses `r(switched)` or `r(restart_needed)` | Pilot with few users; the update note says so |
-| The user presses Break during a download | No frame exists before the program ends; Andres tries it once in the Stata window |
+| The user presses Break during a download | The frame gets its name as the last act; Andres tries it once in the Stata window |
+| A Python set up by hand finds py-xcore only through `PYTHONPATH` | It stops with 8364 and the usual advice; the documents say so in one line |
 
 ## Out of Scope
 
