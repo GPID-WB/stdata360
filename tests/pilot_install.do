@@ -160,9 +160,11 @@ local code_transfer_failed 8367
 local code_setup_unavailable 8368
 local code_setup_failed 8369
 local code_python_other_started 8370
+local code_request_refused 8371
+local code_no_data 8372
 foreach failure in syntax frame_exists python_unavailable python_unsupported ///
     handoff_unavailable pyxcore_missing pyxcore_untested download_failed ///
-    transfer_failed setup_unavailable setup_failed python_other_started {
+    transfer_failed setup_unavailable setup_failed python_other_started request_refused no_data {
     pilot_assert_message `"`help_text'"' "`code_`failure'' `failure'"
 }
 pilot_assert_message `"`help_text'"' "7102"
@@ -170,8 +172,8 @@ pilot_assert_message `"`help_text'"' "2045"
 
 // The pilot notice, the tested versions and the not-verified list.
 foreach phrase in "not a release" "test service" "StataNow 19.5 MP" ///
-    "3 June 2026" "macOS" "Apple Silicon" "Python 3.13.13" "py-xcore 0.7.0" ///
-    "Python 3.13.14" "uv 0.12.0" "259d334" "Setting up Python" ///
+    "3 June 2026" "macOS" "Apple Silicon" "Python 3.13.13" "py-xcore 0.9.0" ///
+    "Python 3.13.14" "uv 0.12.0" "0c43e68" "Setting up Python" ///
     "~/.local/share/stdata360" "270 MB" "already set up" "setup.log" ///
     "If setup is not available or fails" "source_unknown" "source_differs" ///
     "r(pyxcore_url)" "r(restart_needed)" "delete the folder" "for this Stata session only" ///
@@ -185,6 +187,7 @@ foreach phrase in "not a release" "test service" "StataNow 19.5 MP" ///
 // installed command holds in stdata360_settings.
 pilot_installed_settings, ado(`"`installed_ado'"') copy(`"`pilot_work'/installed_settings.do"')
 local settings_archive `"`r(pyxcore_archive)'"'
+local settings_constraints `"`r(pyxcore_constraints)'"'
 local settings_endpoint `"`r(endpoint)'"'
 local settings_pyxcore "`r(pyxcore_version)'"
 assert `"`settings_archive'"' != ""
@@ -192,7 +195,7 @@ assert `"`settings_endpoint'"' != "" & "`settings_pyxcore'" != ""
 capture stdata360_settings
 assert _rc == 199
 pilot_assert_help_pin, text(`"`help_wide'"') archive(`"`settings_archive'"')
-local install_command `"uv pip install --python "<path to python>" 'py-xcore @ `settings_archive''"'
+local install_command `"uv pip install --python "<path to python>" 'py-xcore @ `settings_archive'' -c `settings_constraints'"'
 pilot_assert_message `"`help_wide'"' `"`install_command'"'
 pilot_assert_message `"`help_wide'"' `"`settings_endpoint'"'
 pilot_assert_message `"`help_wide'"' "py-xcore `settings_pyxcore'"

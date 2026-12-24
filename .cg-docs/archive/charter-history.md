@@ -2,6 +2,12 @@
 
 Text replaced in `compound-gpid.md`, newest first.
 
+## 2026-12-23: Current Focus (after approval of the roadmap)
+
+Previous `last-reviewed`: 2026-12-08
+
+> Milestone 3 on the owner's Mac: build `stdata360 setup` and the automatic switch to its private Python, following `.cg-docs/plans/2026-12-08-stdata360-setup.md` (ClickUp 1gar0bkpcvz); default frame names and a clear message when a series has no data come next. Before next week's meeting with Tony, the py-xcore developer, review the suggestions for py-xcore (ClickUp 1gar0bkpaxa).
+
 ## 2026-12-08: Key Deliverables, Constraints and Current Focus (after /cg-plan for stdata360 setup)
 
 Previous `last-reviewed`: 2026-12-07. Key Deliverables and Constraints gained one line each; no line was removed. Replaced Current Focus:

@@ -76,7 +76,8 @@ TABLES["fixture_renamed_column"] = (
     [list(row) for row in FIXTURE_ROWS],
 )
 
-ERRORS = ("service_unavailable", "value_error", "key_error")
+ERRORS = ("unknown_code", "refused_key", "not_found", "bad_request", "forbidden",
+          "service_unavailable", "value_error", "key_error")
 
 
 def text_data(names: list[str], rows: list[list[str | None]]) -> Any:
@@ -107,6 +108,20 @@ def scenario_data(scenario: str) -> Any:
 
 def scenario_error(scenario: str) -> BaseException:
     """The real error class the stand-in raises for an error scenario."""
+    from py_xcore import (QueryError, ServiceBadRequestError, ServiceForbiddenError,
+                          ServiceNotFoundError, UnknownCodeError)
+
+    if scenario == "unknown_code":
+        return UnknownCodeError("try KEN", component="REF_AREA", codes=("XXX",))
+    if scenario == "refused_key":
+        return QueryError("too many key parts")
+    service_errors = {"not_found": (ServiceNotFoundError, 404),
+                      "bad_request": (ServiceBadRequestError, 400),
+                      "forbidden": (ServiceForbiddenError, 403)}
+    if scenario in service_errors:
+        kind, status = service_errors[scenario]
+        path = "structure" if scenario == "not_found" else "data"
+        return kind("stand-in response", url=f"https://stand-in.invalid/{path}/flow", status_code=status)
     if scenario == "service_unavailable":
         from py_xcore import ServiceUnavailableError
 

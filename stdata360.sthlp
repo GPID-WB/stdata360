@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 0.2.0  08dec2026}{...}
+{* *! version 0.3.0  23dec2026}{...}
 {vieweralsosee "[D] frames intro" "help frames intro"}{...}
 {vieweralsosee "[D] destring" "help destring"}{...}
 {vieweralsosee "[P] PyStata integration" "help python"}{...}
@@ -37,7 +37,7 @@ version of the service kept for trials. It is not the production service,
 which is the one the public uses. You cannot choose another service.
 
 {phang}
-o It runs only with py-xcore 0.7.0. py-xcore is a Python library: reusable
+o It runs only with py-xcore 0.9.0. py-xcore is a Python library: reusable
 Python code, installed in the Python that Stata uses.
 
 {phang}
@@ -50,7 +50,7 @@ that folder, and never changes your permanent Python setting. See
 {help stdata360##setup:Setting up Python}.
 
 {phang}
-o One query has been tested: Kenya's total population. See
+o One successful query has been tested: Kenya's total population. See
 {help stdata360##examples:Examples}.
 
 {phang}
@@ -62,8 +62,8 @@ development. When the library becomes stable, {cmd:stdata360} will change too:
 its commands, options, stored results and the layout of the frame may all
 change, and do-files written for this version may need changes. After each
 update, read this help file again. What you can rely on now is
-{cmd:stdata360 check} and the Kenya example. Other queries may work but have
-not been tested. Please tell us what you try and what fails: see
+{cmd:stdata360 check} and the Kenya example. Kenya is the only tested
+download that returns data. Please tell us what you try and what fails: see
 {help stdata360##problems:Reporting problems}.
 
 
@@ -150,7 +150,8 @@ message and code as {cmd:stdata360 check}.
 
 {phang}
 3. It passes the four query values to py-xcore, unchanged. The library
-downloads the table.
+returns the table. If Data360 has no data for a valid request,
+{cmd:stdata360 get} stops with code 8372 and creates no frame.
 
 {phang}
 4. It copies the table into the new frame. The frame mirrors the library's
@@ -204,7 +205,7 @@ text, and runs no Stata macro written inside them. As with any Stata option,
 spaces at the start and end of a value, and one pair of double quotes around
 it, are removed first. Each value can hold at most 5,000 bytes (see
 {help stdata360##failures:Failure codes} for bytes). The
-command accepts any values, but only the Kenya example has been tested.
+Kenya example is the only tested query that returns data.
 
 
 {marker setup}{...}
@@ -222,15 +223,17 @@ Then restart Stata and type {cmd:stdata360 check}. When the report ends with
 first one to try.
 
 {pstd}
-{bf:What setup does.} It makes a private Python 3.13 with py-xcore 0.7.0 for
+{bf:What setup does.} It makes a private Python 3.13 with py-xcore 0.9.0 for
 {cmd:stdata360}. It uses {cmd:uv}, a separate tool that installs Python and
 Python libraries. If your computer has no {cmd:uv} that it can use, setup
 installs one with {cmd:uv}'s official installer, into its own folder, without
 changing your Terminal settings. Then it downloads Python 3.13 and installs
-py-xcore 0.7.0 from the library's release on GitHub, and checks that
-py-xcore loads. It contacts only {cmd:uv}'s installer site, {cmd:uv}'s Python
-downloads, PyPI (for the libraries py-xcore needs) and GitHub. It never
-contacts Data360 and never starts Python in your Stata session.
+py-xcore 0.9.0 from its release zip on GitHub. It uses the release's
+{cmd:constraints.txt}, a list of the exact library versions tested with
+py-xcore, and checks that py-xcore loads. It contacts only {cmd:uv}'s
+installer site, {cmd:uv}'s Python downloads, PyPI (for the libraries py-xcore
+needs) and GitHub. It never contacts Data360 and never starts Python in
+your Stata session.
 
 {pstd}
 {bf:Where.} Everything goes into one folder, {cmd:~/.local/share/stdata360}
@@ -246,8 +249,9 @@ about 100 to 200 MB and can take a few minutes. Stata shows no progress and
 waits until it is done. Setup removes its download cache at the end.
 
 {pstd}
-{bf:Running it again.} If the private Python is complete and holds the tested
-py-xcore, setup says "already set up" and changes nothing. Otherwise, for
+{bf:Running it again.} If the private Python is complete, holds the tested
+py-xcore and records the tested {cmd:constraints.txt} address, setup says
+"already set up" and changes nothing. Otherwise, for
 example after an interrupted run or when a new version of {cmd:stdata360}
 needs another py-xcore, it builds the private Python again from the start.
 Setup builds a Python for the chip type Stata runs on (Apple Silicon or
@@ -352,10 +356,11 @@ Command Prompt does not understand the single quotes. Replace {cmd:<path to pyth
 the full path of the Python from step 1.
 
 {p 12 12 2}
-{cmd:uv pip install --python "<path to python>" 'py-xcore @ https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip'}
+{cmd:uv pip install --python "<path to python>" 'py-xcore @ https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip' -c https://github.com/tonyfujs/py-xcore/releases/download/v0.9.0/constraints.txt}
 
 {pmore}
-The address is the zip file of py-xcore's release 0.7.0 on GitHub.
+The first address is the zip file of py-xcore's release 0.9.0 on GitHub.
+The address after {cmd:-c} gives {cmd:uv} the list of tested library versions.
 
 {phang}
 3. Start a new Stata session and point Stata to that Python. Type the line
@@ -371,11 +376,11 @@ each new session.
 "The setup is ready", you can download.
 
 {pstd}
-If Stata already uses a suitable Python that has py-xcore 0.7.0, go straight
-to step 4. If you choose another Python while Python has already started in
-the session, Stata answers that Python has been initialized: restart Stata,
-then type {cmd:python set exec} again. Restart Stata also after you install or
-change py-xcore. On a Mac, a complete private Python from
+If Stata already uses a suitable Python with py-xcore 0.9.0 and its tested
+libraries, go straight to step 4. If you choose another Python while Python
+has already started in the session, Stata answers that Python has been
+initialized: restart Stata, then type {cmd:python set exec} again. Restart
+Stata also after you install or change py-xcore. On a Mac, a complete private Python from
 {cmd:stdata360 setup} takes precedence: delete its folder to use your own.
 
 
@@ -438,7 +443,7 @@ empty when it records none{p_end}
 {synopt:{cmd:r(endpoint)}}address of the Data360 test service; the check
 does not contact it{p_end}
 {synopt:{cmd:r(warning)}}{cmd:source_unknown} when the installed py-xcore
-0.7.0 records neither an address nor a commit, {cmd:source_differs} when it
+0.9.0 records neither an address nor a commit, {cmd:source_differs} when it
 comes from neither the tested zip nor the tested commit; empty otherwise.
 (Version 0.1.0 used the names {cmd:commit_unknown} and
 {cmd:commit_differs}.){p_end}
@@ -517,10 +522,10 @@ the place you installed it from, and restart Stata.{p_end}
 {synopt:{cmd:8364}}{cmd:pyxcore_missing}. py-xcore is not installed in the
 Python that Stata uses.{p_end}
 {synopt:{cmd:8365}}{cmd:pyxcore_untested}. py-xcore is installed, but it is
-not version 0.7.0.{p_end}
-{synopt:{cmd:8366}}{cmd:download_failed}. The library reported an error
-while it connected to the service or asked for the data. Its own error type
-and message are shown.{p_end}
+not version 0.9.0.{p_end}
+{synopt:{cmd:8366}}{cmd:download_failed}. The download failed. Your request may
+be fine. Try again later. If the service could not be reached, check your
+internet connection. The message also shows what py-xcore reported.{p_end}
 {synopt:{cmd:8367}}{cmd:transfer_failed}. The table could not be copied
 exactly: a column that is not text, a missing cell, a text longer than 2045
 bytes, a text that holds a NUL character (an invisible character with code
@@ -544,6 +549,13 @@ this Stata session, so Stata cannot switch Python now: {cmd:check} or
 {cmd:get} found another Python running while a private Python is ready, or
 {cmd:setup} found Stata using the private Python it would rebuild. Nothing
 was changed. Restart Stata, then type the command again.{p_end}
+{synopt:{cmd:8371}}{cmd:request_refused}. A code, key, dataset, agency or
+start period in the request may be wrong. The message points to the part to
+check and shows what py-xcore reported. Codes must match exactly, including
+capital letters. This case used code 8366 before.{p_end}
+{synopt:{cmd:8372}}{cmd:no_data}. Data360 has no data for this valid request.
+Try other years in {opt start()} or another {opt key()}. No frame is
+created.{p_end}
 {synopt:{cmd:7102}}Not a planned failure. This is Stata's own code for an
 unexpected Python error. It is a defect. Please
 {help stdata360##problems:report it}.{p_end}
@@ -585,8 +597,8 @@ anything else is refused with code 8367 (see
 {help stdata360##failures:Failure codes}). Nothing is renamed or converted.
 
 {phang}
-o One tested query: the Kenya example. Other values are passed to the library
-as text, but have not been tested.
+o One tested query that returns data: the Kenya example. Other values are
+passed to the library as text.
 
 {phang}
 o No list. There is no {cmd:stdata360 list} yet, so you cannot browse or
@@ -601,7 +613,7 @@ o No other option. There is no end period, no {cmd:replace}, and no choice of
 service.
 
 {phang}
-o The test service only, and py-xcore 0.7.0 only.
+o The test service only, and py-xcore 0.9.0 only.
 
 {phang}
 o {cmd:stdata360 setup} on a Mac only. There is no option to remove the
@@ -619,12 +631,12 @@ Tested. The pilot has run with exactly this combination:
 Silicon{p_end}
 {synopt:Python}Python 3.13.13, in a {cmd:uv} environment; and Python
 3.13.14, installed by {cmd:stdata360 setup} with {cmd:uv} 0.12.0{p_end}
-{synopt:Library}py-xcore 0.7.0, installed from its release zip
-{cmd:github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip} (commit
-{cmd:259d334}){p_end}
-{synopt:With}pysdmx 1.23.0, pandas 3.1.2, pyarrow 25.0.1, numpy 2.5.5 and
-httpx 0.29.0, the libraries py-xcore uses. Other versions may return the
-table differently.{p_end}
+{synopt:Library}py-xcore 0.9.0, installed from its release zip
+{cmd:github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip} (commit
+{cmd:0c43e68}){p_end}
+{synopt:With}The versions in the release's {cmd:constraints.txt}, including
+pysdmx 1.23.0, pandas 3.0.5, pyarrow 24.0.0, numpy 2.2.6 and httpx 0.28.1.
+Other versions may return the table differently.{p_end}
 {synopt:Service}the Data360 test service{p_end}
 {p2colreset}{...}
 
@@ -643,8 +655,7 @@ o Windows and Linux.
 
 {phang}
 o Python 3.11, 3.12 and 3.14. They are inside the supported range, but
-{cmd:stdata360} has not run with them. py-xcore 0.7.0 installs on 3.14; on
-3.15 one of its libraries does not install yet.
+{cmd:stdata360} has not run with them.
 
 {phang}
 o {cmd:stdata360 setup} on an Intel Mac, and behind a proxy or a company
@@ -672,14 +683,13 @@ been checked only after converting it to plain text.
 {title:Open decisions}
 
 {pstd}
-Three decisions are still open with the project team. The pilot does not
-take them. For each one it uses a placeholder: a stand-in value that a later
-version may change.
+Two decisions are still open with the project team. For each one the pilot
+uses a placeholder: a stand-in value that a later version may change.
 
 {phang}
 1. Which Python release of the library users will install. Partly settled:
 py-xcore now has public release tags, and {cmd:stdata360 setup} installs the
-zip of release 0.7.0 from {cmd:github.com/tonyfujs/py-xcore}. The library is
+zip of release 0.9.0 from {cmd:github.com/tonyfujs/py-xcore}. The library is
 not on PyPI. The library's own description names {cmd:WB-DECIS/py-xcore} as
 its home; which of the two is the release source is still open.
 
@@ -688,9 +698,10 @@ its home; which of the two is the release source is still open.
 test service only, with no option to change it.
 
 {phang}
-3. How errors from the library are shown. Placeholder: Stata shows the
-library's own error type and message under one code, 8366
-({cmd:download_failed}), and does not translate them.
+{bf:Settled.} Stata uses separate codes for a refused request (8371), a valid
+request with no data (8372), and a service failure (8366). For errors from
+py-xcore, the message says what happened and includes the library's own
+text. An unexpected Python error keeps Stata's own code, 7102.
 
 
 {marker problems}{...}

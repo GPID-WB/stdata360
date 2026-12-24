@@ -21,7 +21,7 @@ from importlib.metadata import PackageNotFoundError, distribution
 from typing import Any
 
 # Must equal the version of stdata360.ado. The command compares the two.
-HANDOFF_VERSION = "0.2.0"
+HANDOFF_VERSION = "0.3.0"
 
 PYXCORE_MODULE = "py_xcore"
 PYXCORE_DISTRIBUTION = "py-xcore"
@@ -65,7 +65,7 @@ def read_pyxcore_install() -> tuple[str, str, str]:
 
     Returns:
         The version, the commit and the archive address, for example
-        ``("0.7.0", "", "https://github.com/.../v0.7.0.zip")``.
+        ``("0.9.0", "", "https://github.com/.../v0.9.0.zip")``.
 
     Raises:
         ImportError: py-xcore cannot be imported in this Python.
@@ -119,10 +119,10 @@ def assess_setup(
         tested one.
 
     Example:
-        >>> assess_setup(python_version="3.12.4", pyxcore_version="0.7.0",
+        >>> assess_setup(python_version="3.12.4", pyxcore_version="0.9.0",
         ...              pyxcore_commit="", pyxcore_url="", tested_python="3.13",
-        ...              tested_pyxcore_version="0.7.0", tested_pyxcore_commit="259d",
-        ...              tested_pyxcore_archive="https://example.org/v0.7.0.zip")
+        ...              tested_pyxcore_version="0.9.0", tested_pyxcore_commit="0c43",
+        ...              tested_pyxcore_archive="https://example.org/v0.9.0.zip")
         SetupAssessment(failure='', warning='source_unknown', note='python_untested')
     """
     if pyxcore_version != tested_pyxcore_version:
@@ -187,8 +187,7 @@ class GetFailure(Exception):
     """A planned failure of ``stdata360 get``.
 
     Attributes:
-        failure: The Stata failure identifier, ``download_failed`` or
-            ``transfer_failed``; it names the return code in Stata.
+        failure: The identifier that names the return code in Stata.
         reason: A short fixed name for the cause, for tests.
         lines: The error text to show the user.
     """
@@ -223,48 +222,63 @@ def make_client(endpoint: str) -> Any:
     return XcoreClient(endpoint)
 
 
-def library_errors() -> tuple[type[Exception], ...]:
-    """Which Python errors count as a failed download.
+def download_failure(error: Exception, *, agency: str, dataflow: str) -> GetFailure:
+    """Classify a PyXcoreError without Stata. Several 4xx answers share a class."""
+    from py_xcore import QueryError, ServiceError, UnknownCodeError
 
-    Pilot placeholder for the open decision on library error behavior: only
-    these kinds, and only when raised while the client is created or while
-    ``get_data`` runs. ``PysdmxError`` covers every service error that
-    py-xcore 0.7.0 defines; the library raises ``ValueError`` for an invalid
-    key or argument. Every other error is a defect and reaches Stata as its
-    own Python error.
-    """
-    from pysdmx.errors import PysdmxError
+    refused = "stdata360: the request has a mistake, so nothing was downloaded."
+    detail = f"  py-xcore said: {error}"
+    if isinstance(error, UnknownCodeError):
+        codes = ", ".join(error.codes)
+        return GetFailure("request_refused", "unknown_code", [
+            refused, f"  {error.component} has no code {codes} in dataset {dataflow}.",
+            "  Codes must match exactly, including capital letters.", detail,
+        ])
+    if isinstance(error, QueryError):
+        return GetFailure("request_refused", "query", [
+            refused, "  py-xcore refused the request before sending it. "
+                     "Check agency(), dataflow(), key() and start().", detail,
+        ])
+    failed = "stdata360: the download failed."
+    retry = "  Your request may be fine. Try again later."
+    if not isinstance(error, ServiceError):
+        return GetFailure("download_failed", "other", [failed, retry, detail])
 
-    return (PysdmxError, ValueError)
-
-
-def _download_failure(error: Exception) -> GetFailure:
-    return GetFailure("download_failed", "library_error", [
-        "stdata360: the download failed. py-xcore reported this error:",
-        f"  {type(error).__name__}: {error}",
+    status = error.status_code
+    structure = "/structure/" in error.url.partition("?")[0]
+    if status == 404:
+        message = (f"Data360 has no dataset {dataflow} in agency {agency}." if structure else
+                   "The service found nothing for this request. Check key() and start().")
+        return GetFailure("request_refused", "not_found", [refused, f"  {message}", detail])
+    if status == 400:
+        options = "agency() and dataflow()" if structure else "key() and start()"
+        return GetFailure("request_refused", "bad_request", [
+            refused, f"  The service did not accept the request. Check {options}.", detail,
+        ])
+    if status == 200:
+        return GetFailure("download_failed", "unreadable", [
+            failed, "  The service sent an answer that py-xcore could not read.", retry, detail,
+        ])
+    response = ("The service could not be reached." if status is None
+                else f"The service answered with status {status}.")
+    return GetFailure("download_failed", "service", [
+        failed, f"  {response}",
+        "  Your request may be fine. Check your internet connection and try again later.", detail,
     ])
 
 
 def download(*, endpoint: str, agency: str, dataflow: str, key: str, start: str) -> Any:
-    """Ask py-xcore for one table and return it. The client is always closed.
+    """Pass the request unchanged to py-xcore and close the client on every path."""
+    from py_xcore import PyXcoreError
 
-    The four query values are passed to the library exactly as given.
-
-    Raises:
-        GetFailure: The library reported one of ``library_errors()``.
-    """
-    caught = library_errors()
     try:
         client = make_client(endpoint)
-    except caught as error:
-        raise _download_failure(error) from error
-    try:
         try:
             result = client.get_data(agency, dataflow, key=key, start_period=start)
-        except caught as error:
-            raise _download_failure(error) from error
-    finally:
-        client.close()
+        finally:
+            client.close()
+    except PyXcoreError as error:
+        raise download_failure(error, agency=agency, dataflow=dataflow) from error
     return result.data
 
 
@@ -390,7 +404,7 @@ def get_table() -> None:
 
     On success, writes the locals ``handoff_failure`` (empty), ``table_rows``
     and ``table_columns``. On a planned failure, shows the error text and
-    writes ``handoff_failure`` (``download_failed`` or ``transfer_failed``);
+    writes its name to ``handoff_failure``;
     no frame is made, except a partly filled temporary frame, which Stata
     drops when the command ends. Any other error reaches Stata as its own
     Python error.
@@ -400,7 +414,13 @@ def get_table() -> None:
     request = {name: Macro.getLocal(name)
                for name in ("endpoint", "agency", "dataflow", "key", "start")}
     try:
-        table = read_table(download(**request))
+        data = download(**request)
+        if len(data.index) == 0:
+            raise GetFailure("no_data", "no_rows", [
+                "stdata360: Data360 has no data for this request.",
+                "  The request is valid. Try other years in start(), or another key().",
+            ])
+        table = read_table(data)
         widths = check_table(table, SFIToolkit.isValidVariableName)
         copy_table(Macro.getLocal("copy_frame"), table, widths)
     except GetFailure as failure:

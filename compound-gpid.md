@@ -2,7 +2,7 @@
 project-name: "stdata360"
 team: "DECDG / GPID -- World Bank"
 created: "2026-12-01"
-last-reviewed: "2026-12-08"
+last-reviewed: "2026-12-23"
 ---
 
 # stdata360
@@ -23,4 +23,4 @@ stdata360 lets Stata users download Data360 data. It calls a separate Python pac
 
 ## Current Focus
 
-Milestone 3 on the owner's Mac: build `stdata360 setup` and the automatic switch to its private Python, following `.cg-docs/plans/2026-12-08-stdata360-setup.md` (ClickUp 1gar0bkpcvz); default frame names and a clear message when a series has no data come next. Before next week's meeting with Tony, the py-xcore developer, review the suggestions for py-xcore (ClickUp 1gar0bkpaxa).
+Step 1 of the roadmap approved on 23 Dec 2026 (ClickUp 1gar0bkq2jg): use py-xcore 0.9.0 with its tested libraries and give clear messages for a wrong request, no data, and a service failure. Follow `.cg-docs/plans/2026-12-23-py-xcore-090-clear-messages.md`. Step 2 will run py-xcore as a separate program (ClickUp 1gar0bkq2jh).

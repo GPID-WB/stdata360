@@ -3,7 +3,7 @@
 // pilot_* locals, the throwaway install folder and the tested Python for this
 // session only. Not meant to be run by hand. No scenario uses the network.
 //   main     a made-up text table becomes a frame that mirrors it; edge cases
-//   errors   each planned failure and one unexpected error, run once with no
+//   errors   each planned failure and unexpected errors, run once with no
 //            data in memory and once with data and a second frame
 //   compare  the comparison with a reference rejects each kind of difference
 version 16
@@ -12,14 +12,16 @@ assert inlist("`pilot_scenario'", "main", "errors", "compare")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
-local expected_command "0.2.0"
-local expected_pyxcore "0.7.0"
+local expected_command "0.3.0"
+local expected_pyxcore "0.9.0"
 local expected_endpoint "https://idpms-qa.worldbank.org/disseminate/sdmx"
 local code_syntax 198
 local code_frame_exists 110
 local code_pyxcore_untested 8365
 local code_download_failed 8366
 local code_transfer_failed 8367
+local code_request_refused 8371
+local code_no_data 8372
 local code_python_error 7102
 local kenya agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015)
 local message `"`pilot_work'/message.log"'
@@ -243,20 +245,15 @@ if "`pilot_scenario'" == "main" {
     // expected for each, written out here.
     local shape_accents "3 2"
     local shape_empty_cell "2 3"
-    local shape_no_rows "0 2"
     local shape_longest_text "1 2"
     local shape_tricky_text "12 2"
-    foreach scenario in accents empty_cell no_rows longest_text tricky_text {
+    foreach scenario in accents empty_cell longest_text tricky_text {
         local frame `scenario'
         pilot_get `scenario' `"`message'"' , `kenya' frame(`frame')
         assert r(rc) == 0
         assert "`r(N)' `r(k)'" == "`shape_`scenario''"
         python: import __main__; __main__._pilot_assert_frame()
         frame drop `frame'
-        if "`scenario'" == "no_rows" {
-            pilot_assert_message `"`message'"' "frame no_rows created, 0 rows and 2 columns"
-            pilot_assert_message `"`message'"' "frame no_rows: describe"
-        }
         if "`scenario'" == "longest_text" {
             pilot_assert_message `"`message'"' "frame longest_text created, 1 row and 2 columns"
         }
@@ -381,15 +378,15 @@ if "`pilot_scenario'" == "main" {
     pilot_assert_state before
 
     // The frame is checked before the setup, and a failed setup stops get
-    // with the check's own code and message. No other release exists, so the
+    // with the check's own code and message. The
     // test replaces the handoff's version reader for these two calls.
     python: _pilot_reader = stdata360_handoff.read_pyxcore_install
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.5.0", "abc", "")
+    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.7.0", "abc", "")
     pilot_get text `"`message'"' , `kenya' frame(pilot_other)
     assert r(rc) == `code_frame_exists'
     pilot_get text `"`message'"' , `kenya' frame(untested)
     assert r(rc) == `code_pyxcore_untested'
-    pilot_assert_message `"`message'"' "py-xcore 0.5.0"
+    pilot_assert_message `"`message'"' "py-xcore 0.7.0"
     pilot_assert_message `"`message'"' "stdata360 check"
     python: stdata360_handoff.read_pyxcore_install = _pilot_reader
     python: _pilot_stub.assert_calls(clients=0, requests=0, closed=0)
@@ -427,11 +424,31 @@ if "`pilot_scenario'" == "errors" {
             assert "`r(frames)'" == "default" & c(N) == 0 & c(k) == 0
         }
 
-        // The library reports an error: download_failed, and the client is closed.
-        pilot_get_fails, scenario(service_unavailable) code(`code_download_failed') file(`"`message'"')
-        pilot_assert_message `"`message'"' "ServiceUnavailableError: Service unavailable: stand-in outage"
-        pilot_get_fails, scenario(value_error) code(`code_download_failed') file(`"`message'"')
-        pilot_assert_message `"`message'"' "ValueError: stand-in: the key is not valid"
+        local phrase_unknown_code "REF_AREA has no code XXX in dataset DF_WDI_POPULATION."
+        local phrase_refused_key "Check agency(), dataflow(), key() and start()."
+        local phrase_not_found "Data360 has no dataset DF_WDI_POPULATION in agency WB.DEC."
+        local phrase_bad_request "The service did not accept the request. Check key() and start()."
+        foreach scenario in unknown_code refused_key not_found bad_request {
+            pilot_get_fails, scenario(`scenario') code(`code_request_refused') file(`"`message'"')
+            pilot_assert_message `"`message'"' "the request has a mistake, so nothing was downloaded."
+            pilot_assert_message `"`message'"' "`phrase_`scenario''"
+            pilot_assert_message `"`message'"' "py-xcore said:"
+            if "`scenario'" == "unknown_code" {
+                pilot_assert_message `"`message'"' "Codes must match exactly, including capital letters."
+            }
+        }
+        pilot_get_fails, scenario(no_rows) code(`code_no_data') file(`"`message'"')
+        pilot_assert_message `"`message'"' "Data360 has no data for this request."
+        pilot_assert_message `"`message'"' "The request is valid. Try other years in start(), or another key()."
+
+        local status_forbidden 403
+        local status_service_unavailable 503
+        foreach scenario in forbidden service_unavailable {
+            pilot_get_fails, scenario(`scenario') code(`code_download_failed') file(`"`message'"')
+            pilot_assert_message `"`message'"' "The service answered with status `status_`scenario''."
+            pilot_assert_message `"`message'"' "Your request may be fine. Check your internet connection and try again later."
+        }
+        pilot_assert_message `"`message'"' "py-xcore said: Service unavailable: stand-in outage"
 
         // A table that cannot be copied exactly: transfer_failed, no frame made.
         foreach scenario in number_column missing_cell too_long invalid_name repeated_name ///
@@ -461,7 +478,9 @@ if "`pilot_scenario'" == "errors" {
         pilot_assert_message `"`message'"' "the copy is incomplete"
         pilot_assert_message `"`message'"' "2 rows and 4 columns"
 
-        // An unexpected error is Stata's own 7102, not a planned failure.
+        // Unexpected errors reach Stata as 7102.
+        pilot_get_fails, scenario(value_error) code(`code_python_error') file(`"`message'"')
+        pilot_assert_message `"`message'"' "ValueError: stand-in: the key is not valid"
         pilot_get_fails, scenario(key_error) code(`code_python_error') file(`"`message'"')
         pilot_assert_message `"`message'"' "KeyError"
     }

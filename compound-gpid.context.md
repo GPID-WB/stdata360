@@ -9,7 +9,7 @@ Additional context for Kilo and Compound GPID. This file is shared with the team
 <!-- Project-specific rules that Kilo should always follow -->
 - Only py-xcore contacts Data360; stdata360 passes values through and holds no Data360 rule.
 - stdata360 never changes the user's permanent Python setting (never `python set exec ..., permanently`); it switches to its private Python for the session only.
-- Tested combination (v0.2.0): Python 3.13 with py-xcore 0.7.0 from the release zip; supported range 3.11 to 3.14 (3.15 cannot install pyarrow yet).
+- Tested combination (v0.3.0): Python 3.13.13 with py-xcore 0.9.0 from the release zip (commit `0c43e68`) and the library versions in its release's `constraints.txt`. The supported Python range is 3.11 to 3.14.
 - After `stdata360 setup`, messages always say: restart Stata, then `stdata360 check`. Commands in messages use SMCL: `{stata ...}` when they work right away, `{cmd:...}` otherwise.
 
 ## Work in Progress

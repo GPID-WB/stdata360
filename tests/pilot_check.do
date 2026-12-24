@@ -4,17 +4,17 @@
 // only. Not meant to be run by hand.
 //   tested          the tested environment passes and returns its versions
 //   python_first    Python started before the package was installed
-//   source_warning  version 0.7.0 with an unknown or different source
+//   source_warning  version 0.9.0 with an unknown or different source
 version 16
 do `"`pilot_tests'/pilot_common.do"'
 assert inlist("`pilot_scenario'", "tested", "python_first", "source_warning")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
-local expected_command "0.2.0"
-local expected_pyxcore "0.7.0"
-local expected_commit "259d334fe409bf04cf3cab0674b1a3dd42be8ed4"
-local expected_url "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip"
+local expected_command "0.3.0"
+local expected_pyxcore "0.9.0"
+local expected_commit "0c43e68c18578df5fde3b866a4aa9dc46110d86b"
+local expected_url "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip"
 local expected_endpoint "https://idpms-qa.worldbank.org/disseminate/sdmx"
 local message `"`pilot_work'/message.log"'
 
@@ -108,12 +108,12 @@ pilot_assert_no_client
 pilot_assert_state guarded
 
 if "`pilot_scenario'" == "source_warning" {
-    // No other release exists, so the test replaces the handoff's version reader.
+    // Simulate a different installation without changing the tested Python.
     python: import stdata360_handoff
     python: _pilot_reader = stdata360_handoff.read_pyxcore_install
 
     // Neither an address nor a commit recorded.
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.7.0", "", "")
+    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.9.0", "", "")
     pilot_capture `"`message'"' stdata360 check
     assert r(rc) == 0
     assert "`r(warning)'" == "source_unknown"
@@ -128,7 +128,7 @@ if "`pilot_scenario'" == "source_warning" {
 
     // Another commit.
     local other_commit "0000000000000000000000000000000000000000"
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.7.0", "0000000000000000000000000000000000000000", "")
+    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.9.0", "0000000000000000000000000000000000000000", "")
     pilot_capture `"`message'"' stdata360 check
     assert r(rc) == 0
     assert "`r(warning)'" == "source_differs"
@@ -138,8 +138,8 @@ if "`pilot_scenario'" == "source_warning" {
     pilot_assert_message `"`message'"' "`expected_commit'"
 
     // Another archive address.
-    local other_url "https://example.org/py-xcore-0.7.0.zip"
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.7.0", "", "https://example.org/py-xcore-0.7.0.zip")
+    local other_url "https://example.org/py-xcore-0.9.0.zip"
+    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.9.0", "", "https://example.org/py-xcore-0.9.0.zip")
     pilot_capture `"`message'"' stdata360 check
     assert r(rc) == 0
     assert "`r(warning)'" == "source_differs"
@@ -148,7 +148,7 @@ if "`pilot_scenario'" == "source_warning" {
     pilot_assert_message `"`message'"' "The tested source is `expected_url'"
 
     // The tested commit, from a git install: accepted with no warning.
-    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.7.0", "259d334fe409bf04cf3cab0674b1a3dd42be8ed4", "")
+    python: stdata360_handoff.read_pyxcore_install = lambda: ("0.9.0", "0c43e68c18578df5fde3b866a4aa9dc46110d86b", "")
     pilot_capture `"`message'"' stdata360 check
     assert r(rc) == 0
     assert "`r(warning)'" == ""

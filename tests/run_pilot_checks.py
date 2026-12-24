@@ -47,6 +47,7 @@ import urllib.request
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from importlib.metadata import distributions
 from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -63,6 +64,7 @@ PERMANENT_KEYS = ("python_exec", "python_userpath", "sysdir_plus", "sysdir_perso
 # Libraries whose versions decide what the downloaded table looks like.
 DEPENDENCIES = ("py-xcore", "pysdmx", "pandas", "pyarrow", "numpy", "httpx")
 READY_FILE = "stdata360-ready"
+CONSTRAINTS = "https://github.com/tonyfujs/py-xcore/releases/download/v0.9.0/constraints.txt"
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 # The user's real folder for stdata360's private Python. No session may use it.
 REAL_HOME = Path.home() / ".local" / "share" / "stdata360"
@@ -247,8 +249,10 @@ def build_private_python(ctx: Context, home: Path, *, ready: bool) -> Path:
     shutil.copyfile(source / "pyvenv.cfg", private / "pyvenv.cfg")
     (private / "lib").symlink_to(source / "lib", target_is_directory=True)
     if ready:
-        (private / READY_FILE).write_text("stand-in built by run_pilot_checks.py\n",
-                                          encoding="utf-8")
+        (private / READY_FILE).write_text(
+            "pyxcore_version=0.9.0\n"
+            "pyxcore_url=https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip\n"
+            f"pyxcore_constraints={CONSTRAINTS}\n", encoding="utf-8")
     return private
 
 
@@ -666,6 +670,58 @@ def switch_case(ctx: Context) -> list[Outcome]:
     ])
 
 
+def condition_applies(condition: str, built: tuple[int, ...]) -> bool | None:
+    """Read one condition of the release list; None when its form is unknown.
+
+    The list uses two forms: the Python version, and the system a line is for.
+    """
+    version = re.fullmatch(r"python_full_version\s*(<|>=)\s*'(\d+)\.(\d+)'", condition.strip())
+    if version:
+        return (built < (int(version[2]), int(version[3]))) == (version[1] == "<")
+    system = re.fullmatch(r"sys_platform\s*==\s*'(\w+)'", condition.strip())
+    return system[1] == sys.platform if system else None
+
+
+def check_installed_versions(home: Path) -> Outcome:
+    """Check every library in the live setup against the release list."""
+    label = "setup-live/versions"
+    try:
+        with urllib.request.urlopen(CONSTRAINTS, timeout=60) as response:
+            constraints = response.read().decode("utf-8")
+    except (OSError, ValueError) as error:
+        return Outcome(label, False, str(error))
+
+    def normalize(name: str) -> str:
+        return re.sub(r"[-_.]+", "-", name.lower())
+
+    # Read the built environment's version, which may differ from the runner's.
+    sites = list((home / "python/lib").glob("python*/site-packages"))
+    if len(sites) != 1:
+        return Outcome(label, False, f"Expected one Python library folder, found {len(sites)}")
+    site = sites[0]
+    python = re.fullmatch(r"python(\d+)\.(\d+)", site.parent.name)
+    if not python:
+        return Outcome(label, False, f"Unknown Python version in {site}")
+    built = tuple(map(int, python.groups()))
+    pins = {"py-xcore": "0.9.0"}
+    for line in constraints.splitlines():
+        requirement, separator, condition = line.partition("#")[0].partition(";")
+        applies = [condition_applies(part, built) for part in condition.split(" or ")] if separator else [True]
+        if None in applies:
+            return Outcome(label, False, f"Unsupported constraints condition: {line}")
+        if not any(applies):
+            continue
+        pin = re.fullmatch(r"([\w.-]+)==(\S+)", requirement.strip())
+        if pin:
+            pins[normalize(pin[1])] = pin[2]
+    installed = {normalize(d.name): d.version for d in distributions(path=[str(site)])}
+    differences = [f"{name} {version} (expected {pins.get(name, 'unlisted')})"
+                   for name, version in installed.items() if pins.get(name) != version]
+    if "py-xcore" not in installed or len(installed) < 2:
+        differences.append("missing py-xcore or its libraries")
+    return Outcome(label, not differences, ", ".join(differences) or f"{len(installed)} versions match")
+
+
 @case("setup-live", live=True)
 def setup_live_case(ctx: Context) -> list[Outcome]:
     """The real setup: real uv (or its installer), real downloads into the run folder.
@@ -692,6 +748,7 @@ def setup_live_case(ctx: Context) -> list[Outcome]:
                 values={"expect_uv": "installed"}),
     ])
     folder = ctx.run_dir / "setup-live" / home
+    outcomes.append(check_installed_versions(folder))
     size = sum(path.lstat().st_size for path in folder.rglob("*")) if folder.is_dir() else 0
     say(f"[setup-live] the private Python folder holds {size / 1e6:.0f} MB: {folder}")
     outcomes.append(Outcome("setup-live/size", 0 < size < 1e9,
@@ -703,7 +760,7 @@ def setup_live_case(ctx: Context) -> list[Outcome]:
 
 @case("get-live", live=True)
 def get_live_case(ctx: Context) -> list[Outcome]:
-    """The Kenya download, compared with a reference saved in the same hour.
+    """Check Kenya against a recent reference, then two mistakes and a valid empty request.
 
     Make the reference first with the tested Python, in a new folder of its
     own outside the repository and outside the run folder (the run folder must

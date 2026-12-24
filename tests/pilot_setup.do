@@ -28,8 +28,9 @@ assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 local code_setup_unavailable 8368
 local code_setup_failed 8369
 local code_python_other_started 8370
-local expected_pyxcore "0.7.0"
-local archive "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.7.0.zip"
+local expected_pyxcore "0.9.0"
+local constraints "https://github.com/tonyfujs/py-xcore/releases/download/v0.9.0/constraints.txt"
+local archive "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip"
 local private `"`pilot_home'/python/bin/python"'
 local ready `"`pilot_home'/python/stdata360-ready"'
 local log `"`pilot_home'/setup.log"'
@@ -82,7 +83,7 @@ if "`pilot_scenario'" == "messages" {
     pilot_assert_message `"`message'"' "stdata360 setup works on a Mac only, for now."
     pilot_assert_message `"`message'"' "If setup is not available or fails"
     pilot_assert_message `"`message'"' "Install Python 3.11 to 3.14"
-    pilot_assert_message `"`message'"' `"uv pip install --python "<full path to python>" 'py-xcore @ `archive''"'
+    pilot_assert_message `"`message'"' `"uv pip install --python "<full path to python>" 'py-xcore @ `archive'' -c `constraints'"'
     pilot_assert_message `"`message'"' `"python set exec "<full path to python>""'
     pilot_assert_message `"`message'"' "stdata360 check"
     pilot_assert_message `"`message'"' "stdata360 never changes your permanent Python setting"
@@ -108,8 +109,8 @@ if "`pilot_scenario'" == "messages" {
         file close `fh'
     }
     pilot_capture `"`message'"' stdata360_guidance pyxcore_untested "3.13.13" ///
-        `"`private'"' 1 "0.6.0"
-    pilot_assert_message `"`message'"' "Found:   py-xcore 0.6.0 in Python 3.13.13 at `private'"
+        `"`private'"' 1 "0.7.0"
+    pilot_assert_message `"`message'"' "Found:   py-xcore 0.7.0 in Python 3.13.13 at `private'"
     pilot_assert_message `"`message'"' "1. Restart Stata, then type:"
     pilot_assert_message `"`message'"' "It builds stdata360's private Python again, with py-xcore `expected_pyxcore'."
     pilot_assert_message `"`message'"' "Setup cannot do this while Stata uses that Python, so restart first."
@@ -119,9 +120,9 @@ if "`pilot_scenario'" == "messages" {
     assert strpos(`text', "Easiest:") == 0
     // Another Python with the wrong py-xcore keeps the usual advice.
     pilot_capture `"`message'"' stdata360_guidance pyxcore_untested "3.13.13" ///
-        "/opt/other/bin/python" 1 "0.6.0"
+        "/opt/other/bin/python" 1 "0.7.0"
     pilot_assert_message `"`message'"' "Easiest: type stdata360 setup"
-    pilot_assert_message `"`message'"' `"uv pip install --python "/opt/other/bin/python" 'py-xcore @ `archive''"'
+    pilot_assert_message `"`message'"' `"uv pip install --python "/opt/other/bin/python" 'py-xcore @ `archive'' -c `constraints'"'
     program drop stdata360_settings stdata360_fail stdata360_private_python ///
         stdata360_guidance stdata360_guidance_easiest stdata360_setup_script
     pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
@@ -360,7 +361,7 @@ assert strpos(`text', "The restart is required") == 0
 // The stand-in uv received the planned calls (the script ran from the
 // installed copy, with every argument intact).
 pilot_assert_message `"`pilot_uv_calls'"' `"uv venv --no-config --managed-python --python `uv_request' `pilot_home'/python"'
-pilot_assert_message `"`pilot_uv_calls'"' `"uv pip install --no-config --python `private' py-xcore @ `archive'"'
+pilot_assert_message `"`pilot_uv_calls'"' `"uv pip install --no-config --python `private' py-xcore @ `archive' -c `constraints'"'
 
 // 2. A second setup reports "already set up" and changes nothing. A marker
 // file in the private Python would be gone after a rebuild, and the stand-in
