@@ -23,4 +23,4 @@ stdata360 lets Stata users download Data360 data. It calls a separate Python pac
 
 ## Current Focus
 
-Step 1 of the roadmap approved on 23 Dec 2026 (ClickUp 1gar0bkq2jg): use py-xcore 0.9.0 with its tested libraries and give clear messages for a wrong request, no data, and a service failure. Follow `.cg-docs/plans/2026-12-23-py-xcore-090-clear-messages.md`. Step 2 will run py-xcore as a separate program (ClickUp 1gar0bkq2jh).
+Step 2 of the roadmap (ClickUp 1gar0bkq2jh) runs py-xcore as a separate program so that `check` and `get` work even when Python is already running inside Stata. Follow `.cg-docs/plans/2026-12-23-run-py-xcore-outside-stata.md`. Step 3 brings numeric values into Stata as numbers (ClickUp 1gar0bkq2jj) and lets users choose data by name (ClickUp 1gar0bkq2jk).
