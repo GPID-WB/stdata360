@@ -1,7 +1,8 @@
 ---
 date: 2026-12-23
 title: "Step 2: run py-xcore as a separate program, outside Stata"
-status: active
+status: completed
+completed-phases: [1, 2]
 scope: "Standard"
 brainstorm: null
 language: "both"
@@ -56,7 +57,7 @@ Added after the independent review of this plan, and approved by Andres (23 Dec 
 
 Both sides follow these rules. The code and the tests use them as they are.
 
-**Start.** The launcher script takes: Python, handoff file, mode (`check` or `get`), request, result, message, data, log. It runs `exec "$1" -E -P -B -X utf8 "$2" "$3" "$4" "$5" "$6" "$7"` with all output in the log. The handoff file has `main(argv)`, where `argv` is the five values from mode to data, and calls it only when it is run as a program.
+**Start.** The launcher script takes: Python, handoff file, mode (`check` or `get`), request, result, message, data, log. It unsets `__PYVENV_LAUNCHER__` and `PYTHONEXECUTABLE`, which on a Mac redirect Python even with `-E` (added after the code review), and runs `exec "$1" -E -P -B -X utf8 "$2" "$3" "$4" "$5" "$6" "$7"` with all output in the log. The handoff file has `main(argv)`, where `argv` is the five values from mode to data, and calls it only when it is run as a program.
 
 **Who owns the files.** Stata deletes a temporary file when the program that made it ends, and a called program does not see its caller's locals. So `check` and `get` each make their own temporary names, write their own request and read their own result. They pass only paths to `stdata360_run`. Every path is new for each command, so an old result cannot be read as a new one.
 
@@ -169,10 +170,10 @@ Plain Python tests for each function; Stata tests in batch mode with a stand-in 
 
 ## Documentation Checklist
 
-- [ ] README and help file: behaviour, codes, results, limits, update note
-- [ ] Comments at the top of `stdata360.ado` and `stdata360_handoff.py`
-- [ ] Version 0.4.0 in its four places
-- [ ] `compound-gpid.md` current focus; roadmap; execution report
+- [x] README and help file: behaviour, codes, results, limits, update note
+- [x] Comments at the top of `stdata360.ado` and `stdata360_handoff.py`
+- [x] Version 0.4.0 in its four places
+- [x] `compound-gpid.md` current focus; roadmap; execution report
 
 ## Risks & Mitigations
 
