@@ -822,7 +822,8 @@ def sessions_case(ctx: Context) -> list[Outcome]:
         *[Session(scenario, "pilot_boundary.do", scenario, private="child")
           for scenario in ("unknown_key", "repeated_key", "ok_failure", "error_empty",
                            "bad_type", "bad_width", "bad_measure", "numeric_measure",
-                           "repeated_measure", "unordered_measures")],
+                           "repeated_measure", "unordered_measures", "missing_note",
+                           "extra_note", "extra_column", "repeated_column")],
         Session("break", "pilot_break.do", "interrupt", private="child"),
         Session("private-used", "pilot_sessions.do", "private_used", python="unsupported",
                 private="child"),

@@ -230,8 +230,9 @@ if "`pilot_scenario'" == "main" {
     local shape_missing_cell "2 2"
     local shape_numbers "4 13"
     local shape_notes "4 4"
+    local shape_swapped_names "2 2"
     foreach scenario in accents empty_cell longest_text tricky_text categories ///
-        number_column missing_cell numbers notes {
+        number_column missing_cell numbers notes swapped_names {
         local frame `scenario'
         pilot_get `scenario' `"`message'"' , `kenya' frame(`frame')
         assert r(rc) == 0

@@ -70,6 +70,8 @@ TABLES: dict[str, reference.Table] = {
     "reserved_name": (["CODE", "_all"], [["a", "b"]]),
 }
 TABLES["categories"] = (["class", "_se", "NULL"], [["b", "02", "x"], ["a", "01", "y"]])
+# Real names equal to the program's temporary names, in the opposite order.
+TABLES["swapped_names"] = (["v2", "v1"], [["a", "b"], ["c", "d"]])
 TABLES["row_labels"] = TABLES["text"]
 TABLES["macro_text"] = TABLES["text"]
 

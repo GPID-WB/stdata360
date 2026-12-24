@@ -23,6 +23,10 @@ RESULT_EDITS = {
     "numeric_measure": ("text_measures=", "text_measures=OBS_VALUE"),
     "repeated_measure": ("text_measures=", "text_measures=REF_AREA REF_AREA"),
     "unordered_measures": ("text_measures=", "text_measures=OBS_STATUS REF_AREA"),
+    "missing_note": ("text_measures=", "text_measures=REF_AREA"),
+    "extra_note": ("text_measures=", "text_measures=REF_AREA"),
+    "extra_column": ("type_1=", "type_9=str1\ntype_1="),
+    "repeated_column": ("name_2=TIME_PERIOD", "name_2=REF_AREA"),
     "bad_status": ("status=ok", "status=maybe"),
     "bad_failure": ("status=ok\nfailure=", "status=error\nfailure=unknown"),
     "unknown_key": ("status=ok", "status=ok\nextra=unexpected"),
@@ -128,6 +132,10 @@ def run(script, argv):
                 # Supply the matching number of lines. A missing note must
                 # not mask a failure to reject a malformed list of names.
                 names = changed.partition("=")[2].split()
+                if scenario == "missing_note":
+                    names = []
+                elif scenario == "extra_note":
+                    names.append("EXTRA")
                 Path(argv[3]).write_text("".join(f"Note: {name} stayed text.\n" for name in names),
                                          encoding="utf-8")
         elif scenario in ("wrong_width", "numeric", "wrong_name", "wrong_float", "wrong_year"):
