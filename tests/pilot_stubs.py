@@ -7,7 +7,7 @@ the import only. The package itself never uses this file.
 - ``StubLibrary`` stands in for py-xcore's client. A test puts its ``factory``
   in the place of ``stdata360_handoff.make_client``. It records every call and
   returns a made-up table or raises an error, as the scenario says.
-- ``frame_table`` reads a Stata frame back as exact text.
+- ``frame_table`` combines Stata numbers with exact text.
 - ``comparison_code`` compares a frame with a reference saved by
   tests/data360_reference.py, and names the reason when they differ.
 """
@@ -15,6 +15,8 @@ the import only. The package itself never uses this file.
 from __future__ import annotations
 
 import json
+import math
+import struct
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,7 +29,7 @@ LONGEST_TEXT = "é" * 1022 + "a"  # 2045 bytes in UTF-8, the most a text variabl
 TOO_LONG_TEXT = "é" * 1023  # 2046 bytes, but only 1023 characters
 
 # Made-up tables, as (column names, rows). Every value is invented.
-TABLES: dict[str, tuple[list[str], list[list[str | None]]]] = {
+TABLES: dict[str, reference.Table] = {
     "text": (
         ["REF_AREA", "TIME_PERIOD", "OBS_VALUE", "OBS_STATUS"],
         [["KEN", "2015", "1001", "A"], ["KEN", "2016", "1002.5", "E"],
@@ -41,6 +43,26 @@ TABLES: dict[str, tuple[list[str], list[list[str | None]]]] = {
     "no_rows": (["CODE", "NOTE"], []),
     "longest_text": (["CODE", "LONG"], [["a", LONGEST_TEXT]]),
     "missing_cell": (["CODE", "NOTE"], [["a", "x"], ["b", None]]),
+    "number_column": (["CODE", "OBS_VALUE"], [["a", 1.5], ["b", 2.0]]),
+    "numbers": (
+        ["TIME_PERIOD", "OBS_VALUE", "F", "BIG", "TINY", "COUNT", "GAP",
+         "UNIT_MULT", "TIME_FORMAT", "LABEL", "CODED", "BLANK", "OTHER"],
+        [["2015", "8045311447", .5009, -2.0**127, 2.0**-130, 2**53 + 2, None,
+          "01", "602", "007", "01", "", "01"],
+         [None, "3.82179661706625", math.nan, .5, None, 0, math.nan,
+          "6", "602", "8", "02", None, "02"],
+         ["2017", "", None, None, -.5, None, None, None, "", "9", None, "", "03"],
+         ["2018", None, 0, 0, 0, -3, None, "0", "602", "1", "01", None, "04"]],
+    ),
+    "notes": (
+        ["TIME_PERIOD", "OBS_VALUE", "SECOND", "GOOD"],
+        [["2020-Q1", "1.00", "2", ".5"], ["2020", "<0.1", "{bf:bad}", "1e5"],
+         [None, "n/a", None, "007"], ["", None, " 1", "-1."]],
+    ),
+    "numeric_code": (["UNIT_MULT"], [[1]]),
+    "unknown_number": (["OTHER"], [[6]]),
+    "unsafe_number": (["COUNT"], [[2**53 + 1]]),
+    "no_structure": (["CODE"], [["01"]]),
     "too_long": (["CODE", "LONG"], [["a", TOO_LONG_TEXT]]),
     "invalid_name": (["CODE", "OBS VALUE"], [["a", "1"]]),
     "repeated_name": (["CODE", "NOTE", "CODE"], [["a", "b", "c"]]),
@@ -48,6 +70,8 @@ TABLES: dict[str, tuple[list[str], list[list[str | None]]]] = {
     "reserved_name": (["CODE", "_all"], [["a", "b"]]),
 }
 TABLES["categories"] = (["class", "_se", "NULL"], [["b", "02", "x"], ["a", "01", "y"]])
+# Real names equal to the program's temporary names, in the opposite order.
+TABLES["swapped_names"] = (["v2", "v1"], [["a", "b"], ["c", "d"]])
 TABLES["row_labels"] = TABLES["text"]
 TABLES["macro_text"] = TABLES["text"]
 
@@ -74,20 +98,50 @@ TABLES["fixture_renamed_column"] = (
     [list(row) for row in FIXTURE_ROWS],
 )
 
+TABLES["fixture_changed"] = (
+    list(FIXTURE_COLUMNS),
+    [["123.00000000000001" if v == FIXTURE_VALUE else v for v in row] for row in FIXTURE_ROWS],
+)
+TABLES["fixture_gap"] = (
+    list(FIXTURE_COLUMNS),
+    [[None if v == FIXTURE_VALUE else v for v in row] for row in FIXTURE_ROWS],
+)
+
 ERRORS = ("unknown_code", "refused_key", "not_found", "bad_request", "forbidden",
           "service_unavailable", "value_error", "key_error")
 
 
-def text_data(names: list[str], rows: list[list[str | None]]) -> Any:
-    """A pandas table with Arrow-backed text columns, like the one py-xcore returns."""
-    import pandas as pd
+ARROW = {"F": "float32", "BIG": "float32", "TINY": "float32", "COUNT": "int64",
+         "GAP": "float64"}
+MEASURES = {"OBS_VALUE", "F", "BIG", "TINY", "GAP", "SECOND", "GOOD", "BLANK", "CODED"}
 
-    data = pd.DataFrame({
-        index: pd.array([row[index] for row in rows], dtype="string[pyarrow]")
-        for index in range(len(names))
-    })
-    data.columns = names
-    return data
+
+def structure(scenario: str, names: list[str]) -> Any:
+    """A real schema, deliberately ordered differently from the data."""
+    from pysdmx.model import Code, Codelist, Component, Components, Concept, Role, Schema
+
+    if scenario == "no_structure":
+        return None
+    components = []
+    # Filters need columns with codes. "ABSENT" has none and is not in the data.
+    for name in dict.fromkeys(["ABSENT", "refAreaCode", "SEX", *reversed(names)]):
+        if name == "OTHER":
+            continue
+        role = Role.DIMENSION
+        options = {}
+        if name in MEASURES:
+            role = Role.MEASURE
+        elif name in {"LABEL", "UNIT_MULT", "TIME_FORMAT", "COUNT", "OBS_STATUS"}:
+            role = Role.ATTRIBUTE
+            options["attachment_level"] = "O"
+        if name in {"CODED", "UNIT_MULT", "REF_AREA", "refAreaCode", "SEX"}:
+            codes = [Code(id=code) for code in ("01", "02", "0", "6")]
+            options["local_codes"] = Codelist(id="C", agency="A", items=codes)
+        if name == "TIME_FORMAT":
+            options["local_enum_ref"] = "Codelist=A:T(1.0)"
+        components.append(Component(id=name, concept=Concept(id=name), role=role,
+                                    required=False, **options))
+    return Schema(context="dataflow", agency="A", id="F", components=Components(components))
 
 
 def scenario_data(scenario: str) -> Any:
@@ -103,12 +157,22 @@ def scenario_data(scenario: str) -> Any:
         import pandas as pd
 
         return pd.DataFrame([["a"] * 6000], columns=[f"col{i}" for i in range(6000)])
-    if scenario == "number_column":
-        import pandas as pd
+    import pandas as pd
+    import pyarrow as pa
 
-        return pd.DataFrame({"CODE": pd.array(["a", "b"], dtype="string[pyarrow]"),
-                             "OBS_VALUE": [1.5, 2.0]})
-    data = text_data(*TABLES[scenario])
+    names, rows = TABLES[scenario]
+    kinds = dict(ARROW)
+    if scenario == "number_column":
+        kinds["OBS_VALUE"] = "float64"
+    if scenario in {"numeric_code", "unknown_number"}:
+        kinds[names[0]] = "int64"
+    arrays = {}
+    for i, name in enumerate(names):
+        dtype = pa.type_for_alias(kinds.get(name, "string"))
+        array = pa.array([row[i] for row in rows], type=dtype)
+        arrays[i] = pd.Series(array, dtype=pd.ArrowDtype(dtype))
+    data = pd.DataFrame(arrays)
+    data.columns = names
     if scenario == "categories":
         data = data.astype("category")
     if scenario == "row_labels":
@@ -155,7 +219,9 @@ class StubClient:
         self.library.data_calls.append((args, kwargs))
         if self.library.scenario in ERRORS:
             raise scenario_error(self.library.scenario)
-        return SimpleNamespace(data=scenario_data(self.library.scenario))
+        scenario = self.library.scenario
+        data = scenario_data(scenario)
+        return SimpleNamespace(data=data, structure=structure(scenario, list(data.columns)))
 
     def close(self) -> None:
         self.library.closed += 1
@@ -169,7 +235,7 @@ class StubLibrary:
 
     def reset(self, scenario: str) -> None:
         """Choose what the next client returns, and forget earlier calls."""
-        if scenario not in ERRORS and scenario not in TABLES and scenario not in ("number_column", "too_many", "interrupt"):
+        if scenario not in ERRORS and scenario not in TABLES and scenario not in ("too_many", "interrupt"):
             raise ValueError(f"Unknown scenario: {scenario}")
         self.scenario = scenario
         self.factory_calls: list[tuple[tuple, dict]] = []
@@ -186,11 +252,12 @@ class StubLibrary:
             raise AssertionError(f"Stand-in saw (clients, requests, closed) = {found}; "
                                  f"expected {(clients, requests, closed)}")
 
-    def assert_request(self, endpoint: str, agency: str, dataflow: str, key: str,
-                       start: str) -> None:
+    def assert_request(self, endpoint: str, agency: str, dataflow: str, key: str | None,
+                       start: str | None, filters: dict | None = None, end: str | None = None) -> None:
         """Compare the recorded calls with the values the test writes out itself."""
         expected_factory = [((endpoint,), {})]
-        expected_data = [((agency, dataflow), {"key": key, "start_period": start})]
+        expected_data = [((agency, dataflow), {"key": key, "filters": filters,
+                                              "start_period": start, "end_period": end})]
         if self.factory_calls != expected_factory:
             raise AssertionError(f"Client created with {self.factory_calls}; "
                                  f"expected {expected_factory}")
@@ -210,31 +277,72 @@ def last_call() -> StubLibrary:
 
 # ---- Reading a frame back ---------------------------------------------------
 
-def frame_table(name: str) -> tuple[list[str], list[list[str]], list[str]]:
-    """Read a frame cell by cell: column names, rows of text, storage types."""
+def frame_table(name: str) -> tuple[reference.Table, list[str]]:
+    """Read only text through sfi. Stata recorded each number and its missing flag."""
     from sfi import Frame
 
     frame = Frame.connect(name)
     count = frame.getVarCount()
-    columns = [frame.getVarName(index) for index in range(count)]
-    types = [frame.getVarType(index) for index in range(count)]
-    rows = [[frame.getAt(index, obs) for index in range(count)]
-            for obs in range(frame.getObsTotal())]
-    return columns, rows, types
+    columns = [frame.getVarName(i) for i in range(count)]
+    types = [frame.getVarType(i) for i in range(count)]
+    rows = [[] for _ in range(frame.getObsTotal())]
+    numbers = struct.iter_unpack("=db", Path("numbers.bin").read_bytes())
+    for i, kind in enumerate(types):
+        for obs, row in enumerate(rows):
+            if kind.startswith("str"):
+                row.append(frame.getAt(i, obs))
+            else:
+                value, missing = next(numbers)
+                row.append(None if missing else value)
+    if next(numbers, None) is not None:
+        raise AssertionError("Stata recorded extra numbers")
+    return (columns, rows), types
+
+
+def expected_table(table: reference.Table, numeric: dict[str, str],
+                   singles: tuple[str, ...] = ()) -> tuple[reference.Table, list[str]]:
+    """Expected types are specified by each test, independently of the handoff."""
+    columns, raw = table
+    rows = [[] for _ in raw]
+    types = []
+    for i, name in enumerate(columns):
+        width = 1
+        for row, source in zip(rows, raw, strict=True):
+            value = source[i]
+            if name not in numeric:
+                value = "" if value is None else value
+                width = max(width, len(value.encode("utf-8")))
+            elif value is None or value == "" or isinstance(value, float) and math.isnan(value):
+                value = None
+            elif name in singles:
+                value = struct.unpack("f", struct.pack("f", value))[0]
+            else:
+                value = float(value)
+            row.append(value)
+        types.append(numeric.get(name, f"str{width}"))
+    return (columns, rows), types
+
+
+ANNUAL = {"TIME_PERIOD": "int", "OBS_VALUE": "double"}
+
+
+def compare_frame(name: str, expected: tuple[reference.Table, list[str]]) -> None:
+    (table, types), (actual, found) = expected, frame_table(name)
+    reference.compare_tables(table, actual)
+    if types != found:
+        raise reference.SeriesValidationError(
+            "different_type", f"Frame {name} has storage types {found}; expected {types}")
 
 
 def assert_frame_matches(name: str, scenario: str) -> None:
-    """The frame mirrors the made-up table: names, order, rows, exact text."""
-    columns, rows = TABLES[scenario]
-    found_columns, found_rows, types = frame_table(name)
-    if found_columns != columns:
-        raise AssertionError(f"Frame {name} has columns {found_columns}; expected {columns}")
-    if found_rows != rows:
-        raise AssertionError(f"Frame {name} rows differ from the made-up table: {found_rows!r}")
-    expected = [f"str{max(1, max(len(row[i].encode('utf-8')) for row in rows))}"
-                for i in range(len(columns))]
-    if types != expected:
-        raise AssertionError(f"Frame {name} has storage types {types}; expected {expected}")
+    numeric = {
+        "text": ANNUAL, "number_column": {"OBS_VALUE": "double"},
+        "numbers": {**ANNUAL, "F": "float", "BIG": "double", "TINY": "double",
+                    "COUNT": "double", "GAP": "double"},
+        "notes": {"GOOD": "double"},
+    }
+    compare_frame(name, expected_table(TABLES[scenario], numeric.get(scenario, {}),
+                                       ("F", "BIG", "TINY")))
 
 
 # ---- Comparison with a reference --------------------------------------------
@@ -262,26 +370,28 @@ def other_request() -> dict[str, Any]:
 
 
 def comparison_code(frame: str, reference_path: str, request: dict[str, str],
-                    environment: dict[str, str] | None = None) -> str:
-    """Compare a frame with a saved reference; return "" or the reason code.
-
-    The request is what ``stdata360 get`` returned in ``r()``. Checked in
-    order: the reference itself (its request, Python environment, age and
-    checksum), the request against the one the reference records, then the
-    columns, rows and every cell as exact text.
-    """
-    path = Path(reference_path)
+                    environment: dict[str, str] | None = None, case: str = "kenya") -> str:
+    """Check the full request, both saved files, source types and every Stata cell."""
+    path = reference.case_path(Path(reference_path), case)
     try:
-        expected = reference.load_table(path, environment or reference.client_identity())
+        raw, types = reference.load_typed_table(path, environment or reference.client_identity(), case)
         recorded = reference.recorded_request(path)
-        sent = {"endpoint": request["endpoint"], "agency": request["agency"],
-                "flow": request["dataflow"], "key": request["key"],
-                "start_year": request["start"]}
-        if {**recorded, "start_year": str(recorded.get("start_year"))} != sent:
+        filters = " ".join(f"{k}={' '.join(v)}" for k, v in (recorded["filters"] or {}).items())
+        expected = {"endpoint": recorded["endpoint"], "agency": recorded["agency"],
+                    "dataflow": recorded["flow"], "key": recorded["key"] or "",
+                    "filters": filters, "start": recorded["start_period"] or "",
+                    "end": recorded["end_period"] or ""}
+        if request != expected:
             raise reference.SeriesValidationError(
-                "different_request", f"Request {sent} differs from the recorded {recorded}")
-        columns, rows, _ = frame_table(frame)
-        reference.compare_tables(expected, (columns, rows))
+                "different_request", f"Request {request} differs from the recorded {expected}")
+        for column, kind in zip(raw[0], types, strict=True):
+            if case == "rice" and column == "OBS_VALUE":
+                if kind != "double[pyarrow]":
+                    raise reference.SeriesValidationError("different_type", kind)
+            elif kind not in {"string", "string[pyarrow]"}:
+                raise reference.SeriesValidationError("different_type", kind)
+        compare_frame(frame, expected_table(raw, ANNUAL))
     except reference.SeriesValidationError as error:
+        print(error)
         return error.code
     return ""

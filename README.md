@@ -4,7 +4,7 @@
 
 ## What this pilot is
 
-This is pilot version 0.4.0, for colleagues to try. It is not a release. It has three commands:
+This is pilot version 0.5.0, for colleagues to try. It is not a release. It has three commands:
 
 - `stdata360 setup` (Mac only, for now) prepares a private Python with the tested `py-xcore`, in a folder of its own. After it, you never set up Python yourself.
 - `stdata360 check` reports the Stata version, the Python it ran, and the version of `py-xcore` (reusable Python code installed in that Python). It contacts no service.
@@ -12,7 +12,7 @@ This is pilot version 0.4.0, for colleagues to try. It is not a release. It has 
 
 The pilot runs only with `py-xcore` 0.9.0 and only against the Data360 test service, `https://idpms-qa.worldbank.org/disseminate/sdmx`. A test service is a version of the service kept for trials. It is not the production service that the public uses. `stdata360 setup` installs only into its own folder, `~/.local/share/stdata360` (it also uses two short-lived files in Stata's temporary folder); `stdata360` never changes your permanent Python setting or your Terminal settings. You need access to the test service.
 
-**What to expect.** This version follows `py-xcore`, which is still in development. When the library becomes stable, `stdata360` will change too: its commands, options, stored results and the layout of the frame may all change, and do-files written for this version may need changes. After each update, read `help stdata360` again. What you can rely on now is `stdata360 check` and the Kenya example. Kenya is the only tested download that returns data. Please tell us what you try and what fails: see [If something fails](#if-something-fails).
+**What to expect.** This version follows `py-xcore`, which is still in development. The commands, options, stored results and the layout of the frame may change. After each update, read `help stdata360` again. Start with `stdata360 check` and the Kenya example. Please tell us what you try and what fails. See [If something fails](#if-something-fails).
 
 ## Install
 
@@ -38,9 +38,13 @@ ado uninstall stdata360
 
 The full help is in Stata: `help stdata360`.
 
-### Updating from 0.3.0
+### Updating from 0.4.0
 
-Install the package again with `replace`, then type `stdata360 check` in the same session. Version 0.4.0 uses the private Python completed by the earlier setup, so you can skip setup if your check passes. If a do-file uses `r(switched)` or `r(restart_needed)`, delete those lines. Version 0.4.0 no longer returns those results.
+Install the package again with `replace`, then type `stdata360 check` in the same session. If the check passes, you can use the Python already set up.
+
+In the Kenya example, `OBS_VALUE` and yearly `TIME_PERIOD` now hold numbers. The old line `keep if TIME_PERIOD == "2020"` stops with a type error because it compares a number to text. Use `keep if TIME_PERIOD == 2020` and remove any `destring` step used to convert those columns.
+
+`start()` and `frame()` are now optional. `filters()` and `end()` are new. The download now stores `r(filters)`, `r(end)` and `r(text_measures)`.
 
 If you set up Python by hand: the separate program ignores two settings that add folders where Python looks for libraries: `PYTHONPATH` and Stata's `python set userpath`. Install `py-xcore` in the Python itself, or use `stdata360 setup`.
 
@@ -112,23 +116,44 @@ The Windows commands and paths in this file have not been run on Windows.
 
 ## Usage
 
-``` stata
-stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) frame(kenya)
-```
-
-This downloads Kenya's total population, yearly, from 2015, into a new frame named `kenya`. All five options are required, and there are no others. The separate program writes a temporary Stata data file (`.dta`). Stata reads it into the frame and deletes the file at the end. The new frame has no file name and is marked as unsaved.
-
-You stay in your current frame. To look at the result, type `frame kenya: list TIME_PERIOD OBS_VALUE in 1/5`, or move to the new frame with `frame change kenya`.
-
-Every column arrives as text (string variables). To use the year and the value as numbers:
+Choose Kenya's total population by name, yearly from 2015 through 2020. Data360 calls this dataset a dataflow.
 
 ``` stata
-frame kenya: destring TIME_PERIOD OBS_VALUE, replace
+stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) ///
+    filters(REF_AREA=KEN INDICATOR=POP SEX=_T AGE=_T URBANIZATION=_T UNIT_MEASURE=PS FREQ=A) ///
+    start(2015) end(2020)
 ```
 
-On 3 December 2026 the test service returned 36 rows and 12 columns for this query: `REF_AREA`, `INDICATOR`, `SEX`, `AGE`, `URBANIZATION`, `UNIT_MEASURE`, `FREQ`, `TIME_PERIOD`, `OBS_VALUE`, `UNIT_MULT`, `OBS_STATUS` and `DECIMALS`. The data can change, so do not count on these numbers.
+Use all seven names to pick one series. If you leave out a name, all available categories for that name come back. Write each name once, followed by `=` and one or more codes. Spaces or commas can separate the words. Match the dataset's names and codes exactly, including capital letters. Use plain codes without quotes or operators such as `ne:`. A wrong name in `filters()` brings up the available names. `filters()` accepts only columns that have a list of codes, because without a list nobody can check what was typed. For any other column, such as a source, download first and then use `keep if`. Use `start()` and `end()` for `TIME_PERIOD`.
 
-`stdata360 get` never overwrites a frame. To run it again, first drop the frame from another frame: `frame drop kenya`. All three commands store their results in `r()`. See `help stdata360` for the list.
+The command picks the first free frame name from `data360_1`, `data360_2`, and so on. It shows the name and stores it in `r(frame)`. You stay in your current frame. The new frame has no file name and is marked as unsaved.
+
+Choose the same data by key, a list of series codes joined by dots. This time, name the new frame `kenya`.
+
+``` stata
+stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) ///
+    key(KEN.POP._T._T._T.PS.A) start(2015) end(2020) frame(kenya)
+```
+
+To look at the result, type `frame kenya: list TIME_PERIOD OBS_VALUE in 1/5`, or move to the new frame with `frame change kenya`.
+
+Use `key(*)` to ask for the entire dataset. This can be a large download and the new frame may need a lot of memory.
+
+``` stata
+stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(*)
+```
+
+Always give `agency()` and `dataflow()` and exactly one of `filters()` and `key()`. With both, Data360 would ignore the filters. `start()` and `end()` are optional and include the periods given. `frame()` is optional. If you give a frame name, use a valid, unused Stata name that does not start with two underscores. To reuse a name, drop its frame from another frame with a command such as `frame drop kenya`.
+
+### Values in the new frame
+
+The command keeps the numbers that `py-xcore` delivers. A measure is a column of values such as `OBS_VALUE`. A text measure with no list of codes becomes a number column if it has at least one nonblank entry and every nonblank entry is a number Stata can store. If an entry such as `<0.1` prevents the conversion, the whole measure stays text. The command shows the column and the first entry that it could not convert. Codes such as `01` stay text, with their leading zeros.
+
+A `TIME_PERIOD` column with four-digit years and optional blanks holds numbers. Periods written as quarters or months stay text. Blank cells become `.` in number columns and `""` in text columns.
+
+When Data360 defines a column as `Float`, `py-xcore` delivers about seven digits of precision. Stata usually stores these numbers in a `float`. It uses a `double`, which holds about 16 digits, if the column has a number too large or too close to zero for a `float` to keep. It keeps the numbers `py-xcore` delivered, with the precision they already had.
+
+All three commands store results in `r()`. After a download, `r(filters)` holds the filter text, `r(end)` holds the last period requested, and `r(text_measures)` lists the measures that stayed text because an entry could not be converted. See `help stdata360` for the full list.
 
 ## If something fails
 
@@ -136,7 +161,7 @@ Each planned failure shows a message and stops with its own return code, the num
 
 | Code | Name | Meaning |
 |------|------|---------|
-| 198 | `syntax` | A subcommand or option is missing or not valid, `setup` or `check` got a word or an option, a word comes before the comma, a value is longer than 5,000 bytes (a letter with an accent takes two or more), or the frame name is not a valid Stata name or starts with two underscores. |
+| 198 | `syntax` | A subcommand or option is missing or invalid, or the command has extra words. Give exactly one of `key()` and `filters()`. Query values must be valid UTF-8 (the way Stata reads text) and at most 5,000 bytes. A plain letter takes one byte and a letter with an accent takes two or more. Give `frame()` a valid Stata name without two underscores at the start. |
 | 110 | `frame_exists` | The frame already exists. Nothing is downloaded. |
 | 8361 | `python_unavailable` | Stata finds no Python. |
 | 8362 | `python_unsupported` | The Python that Stata is set to is outside 3.11 to 3.14. |
@@ -144,22 +169,21 @@ Each planned failure shows a message and stops with its own return code, the num
 | 8364 | `pyxcore_missing` | The selected Python could not load `py-xcore`. |
 | 8365 | `pyxcore_untested` | `py-xcore` is installed but is not version 0.9.0. |
 | 8366 | `download_failed` | The download failed. Your request may be fine. Try again later. If the service could not be reached, check your internet connection. The message also shows what `py-xcore` reported. |
-| 8367 | `transfer_failed` | The table could not be copied exactly. Causes include numbers or missing cells, text longer than 2,045 bytes, text with a NUL character (an invisible character with code 0), invalid or repeated column names, row labels other than plain row numbers, and a copy that failed or came out incomplete. This code also covers tables with rows but no columns, or with more than 32,767 columns. |
+| 8367 | `transfer_failed` | Stata has no room for another frame or the table could not be copied exactly. The message may report an unsupported kind of column, a number Stata cannot store safely, a coded column delivered as numbers, missing column definitions, invalid text, or a copy that failed. The command needs plain row numbers and between 1 and 32,767 columns with distinct, valid names. A text cell can hold up to 2,045 bytes and cannot include NUL, the invisible character with code 0. |
 | 8368 | `setup_unavailable` | `stdata360 setup` runs on a Mac only, for now. The message shows the steps by hand. |
 | 8369 | `setup_failed` | `stdata360 setup` could not finish: `uv` could not be installed (the message shows the line to type in Terminal), an install step failed (the message names it), the folder name holds a character setup cannot use or is not a full path, another setup is running in the same folder, the folder holds a `python` or `cache` folder that setup did not make, or Stata cannot find your home folder or write a temporary file. Details are in `setup.log`. |
 | 8370 | `python_other_started` | `setup` only. Stata is using the private Python that setup would rebuild. Restart Stata, then type `stdata360 setup`. |
-| 8371 | `request_refused` | A code, key, dataset, agency or start period may be wrong. The message points to the part to check and shows what `py-xcore` reported. Codes must match exactly, including capital letters. This case used code 8366 before. |
-| 8372 | `no_data` | Data360 has no data for this valid request. Try other years in `start()` or another `key()`. No frame is created. |
+| 8371 | `request_refused` | Check the agency, dataset, key, filter names and codes, or the periods in `start()` and `end()`. If `filters()` is written incorrectly, the message shows an example. A wrong filter name brings up the available names. A column without a list of codes cannot be used in `filters()`. |
+| 8372 | `no_data` | Data360 has no data for this valid request. Try other periods in `start()` and `end()`, or change `key()` or `filters()`. |
 | 8373 | `program_failed` | The separate Python program did not return a usable result. The message shows the last lines the program wrote, if available. |
 
 For codes 8361 to 8365 and 8368 to 8370, the message gives the exact command to type next. On a Mac, the first suggestion for codes 8361, 8362, 8364 and 8365 is `stdata360 setup`. Report problems as an issue in [GPID-WB/stdata360](https://github.com/GPID-WB/stdata360/issues). Include the command, the full message, and the report from `stdata360 check`. Do not include passwords or access tokens.
 
 ## Pilot limits
 
-- Text columns only. A table with anything else is refused with code 8367. Nothing is renamed or converted.
 - Column names use plain letters, digits and underscores (`_`) only, up to 32 characters. The first character must be a plain letter or underscore. Stata's reserved names, such as `_all`, are also refused.
-- One tested query that returns data, the Kenya example. Other values are passed to the library as text, with no Stata macro in them run. As with any Stata option, spaces at the ends of a value and one pair of double quotes around it are removed first. Each value can hold at most 5,000 bytes; a plain letter takes one byte, a letter with an accent two or more.
-- No `stdata360 list`, no end period, no `replace` option, and no choice of service.
+- There is no `stdata360 list` yet. Use the names and codes from the dataset.
+- Each download uses a fresh frame. The pilot runs on the test service.
 - No metadata: the source, units and variable labels are not transferred.
 - `stdata360 setup` on a Mac only, and no option to remove the private Python (delete its folder).
 
@@ -175,7 +199,7 @@ Not verified:
 - Python 3.11, 3.12 and 3.14. They are inside the supported range, but `stdata360` has not run with them.
 - `stdata360 setup` on an Intel Mac, and behind a proxy or a company network.
 - Python from Anaconda or from the operating system.
-- The production service, other datasets and other frequencies.
+- The production service, frequencies other than yearly, and datasets other than the two tested ones: Kenya's population (`WB.DEC`, `DF_WDI_POPULATION`) and milled rice (`TN1`, `MILLED_RICE`).
 - Pressing Break in the Stata window during a download. The terminal test uses Ctrl-C.
 - Opening `help stdata360` in the Stata window.
 
@@ -211,7 +235,7 @@ The setup script has two copies. `stdata360_setup.sh` is the reference copy: rea
 
 When you change the package, raise its version in all four places that hold it: the `*!` line of `stdata360.ado`, `HANDOFF_VERSION` in `stdata360_handoff.py`, the `*!` line of `stdata360.sthlp`, and the description in `stdata360.pkg`. A unit test checks that the four agree. `stdata360 check` compares the version numbers of the command and the separate Python file, so it cannot tell two copies with the same number apart.
 
-The live case `get-live` contacts the test service. It runs only with `--live`, and it needs a fresh reference: make one with the reference command in the next section, within the hour before, in its own new folder outside the repository. Do not put it in the run folder, which must be empty when the runner starts. Then pass it with `--reference`:
+The live case `get-live` contacts the test service. It runs only with `--live`, and it needs a fresh reference: make one with the reference command in the next section, adding `--pilot` before the file name so that it saves all four live queries, within the hour before, in its own new folder outside the repository. Do not put it in the run folder, which must be empty when the runner starts. Then pass it with `--reference`:
 
 ``` sh
 .venv/bin/python -B tests/run_pilot_checks.py --case get-live --live --reference "/path/to/reference-folder/reference.csv" --stata "/Applications/StataNow/StataMP.app/Contents/MacOS/stata-mp" --python .venv/bin/python --run-dir "/path/to/new-run-folder"
@@ -245,23 +269,23 @@ do tests/verify_data360_offline.do
 The offline test uses made-up data. Expect controlled errors followed by a final PASS. It checks successful transfer, a change too small for Stata to detect after rounding, a missing year, and missing or wrong series labels. The Python checks also run offline:
 
 ``` sh
-.venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python -B -m unittest discover -s tests -v
 ```
 
 ``` powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
 ```
 
 For the live check, use the shell to run the reference command with the same Python. Create a new reference folder outside the repository first. Replace the example path with the full path to your folder:
 
 ``` sh
-.venv/bin/python tests/data360_reference.py "/path/to/reference-folder/reference.csv"
+.venv/bin/python -B tests/data360_reference.py "/path/to/reference-folder/reference.csv"
 ```
 
 On Windows, run the reference command in PowerShell:
 
 ``` powershell
-.\.venv\Scripts\python.exe tests/data360_reference.py "C:/path/to/reference-folder/reference.csv"
+.\.venv\Scripts\python.exe -B tests/data360_reference.py "C:/path/to/reference-folder/reference.csv"
 ```
 
 Use the same full path in Stata:
@@ -270,4 +294,4 @@ Use the same full path in Stata:
 do tests/verify_data360.do "/path/to/reference-folder/reference.csv"
 ```
 
-Run the Stata check within one hour of making the reference. The reference command writes three files side by side: `reference.csv` (year and population), `reference.table.json` (the complete returned table, every cell as text) and `reference.json`. Keep them together; `reference.json` records the query, the Python environment, the retrieval time, and checksums that identify the exact contents of the other two files. The live check requires access to the Data360 test service. Expect a controlled client error, then a PASS with the number of live rows matched before and after Stata import. Delete the reference folder when you no longer need it. Do not commit it.
+Run the Stata check within one hour of making the reference. The reference command writes three files side by side. `reference.csv` holds the year and population, `reference.table.json` holds the returned table for comparison, and `reference.json` records the query, the Python environment, the retrieval time, and checksums that identify the exact contents of the other two files. Keep them together. The live check requires access to the Data360 test service. Expect a controlled client error, then a PASS with the number of live rows matched before and after Stata import. Delete the reference folder when you no longer need it. Do not commit it.

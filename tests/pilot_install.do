@@ -139,11 +139,19 @@ confirm file `"`help_wide'"'
 // The three subcommands, with the full syntax of get.
 pilot_assert_message `"`help_text'"' "stdata360 setup"
 pilot_assert_message `"`help_text'"' "stdata360 check"
-pilot_assert_message `"`help_text'"' "stdata360 get, agency(string) dataflow(string) key(string) start(string) frame(name)"
+pilot_assert_message `"`help_text'"' "stdata360 get, agency(string) dataflow(string) {filters(string) | key(string)} [start(string) end(string) frame(string)]"
 
-// The Kenya example, the conversion to numbers, and how to look at the frame.
-pilot_assert_message `"`help_text'"' "stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) frame(kenya)"
-pilot_assert_message `"`help_text'"' "frame kenya: destring TIME_PERIOD OBS_VALUE, replace"
+// Both ways of selecting Kenya and the change from text to numbers.
+pilot_assert_message `"`help_wide'"' "stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) filters(REF_AREA=KEN INDICATOR=POP SEX=_T AGE=_T URBANIZATION=_T UNIT_MEASURE=PS FREQ=A) start(2015) end(2020)"
+pilot_assert_message `"`help_text'"' "stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) end(2020) frame(kenya)"
+pilot_assert_message `"`help_text'"' "stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(*)"
+pilot_assert_message `"`help_text'"' "OBS_VALUE and yearly TIME_PERIOD now hold numbers in the Kenya example."
+pilot_assert_message `"`help_text'"' "keep if TIME_PERIOD == 2020"
+pilot_assert_message `"`help_text'"' "The download now stores r(filters), r(end) and r(text_measures)."
+foreach old in switched restart_needed {
+    assert strpos(fileread(`"`found_help'"'), "r(`old')") == 0
+    assert strpos(fileread(`"`help_wide'"'), "r(`old')") == 0
+}
 pilot_assert_message `"`help_text'"' "frame kenya: list TIME_PERIOD OBS_VALUE in 1/5"
 
 // Every failure: its return code next to its identifier. The codes are
@@ -177,8 +185,8 @@ foreach phrase in "not a release" "test service" "StataNow 19.5 MP" ///
     "Python 3.13.14" "uv 0.12.0" "0c43e68" "Setting up Python" ///
     "~/.local/share/stdata360" "270 MB" "already set up" "setup.log" ///
     "If setup is not available or fails" "source_unknown" "source_differs" ///
-    "r(pyxcore_url)" "r(restart_needed)" "delete the folder" "r(switched)" ///
-    "Version 0.4.0 no longer returns those results" ///
+    "r(pyxcore_url)" "delete the folder" "Updating from 0.4.0" "pilot version 0.5.0" ///
+    "data360_1" "r(frame)" "r(filters)" "r(end)" "r(text_measures)" "destring" ///
     "Not verified" "Stata 16, 17, 18" "other than MP" "Windows and Linux" ///
     "Python 3.11, 3.12 and 3.14" "Anaconda" "production service" "Break" ///
     "Open decisions" "placeholder" "GPID-WB/stdata360" {

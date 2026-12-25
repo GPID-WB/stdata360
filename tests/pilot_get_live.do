@@ -1,9 +1,5 @@
-// Pilot check: the Kenya download from the Data360 test service equals the
-// table that standalone Python saved in the same hour (plan row V6).
-// Started by tests/run_pilot_checks.py --case get-live --live --reference
-// <reference folder>/reference.csv, after tests/data360_reference.py wrote that
-// reference with the same Python, in a folder of its own outside the run folder. Not meant to be run by hand. It makes four
-// requests to the service, through py-xcore.
+// Compare each successful download with its own same-hour reference.
+// Run tests/data360_reference.py --pilot first, then get-live with --reference.
 version 16
 do `"`pilot_tests'/pilot_common.do"'
 assert "`pilot_scenario'" == "live"
@@ -11,7 +7,7 @@ assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 confirm file `"`pilot_reference'"'
 
 // What the test expects, written here independently of the package files.
-local expected_command "0.4.0"
+local expected_command "0.5.0"
 local expected_pyxcore "0.9.0"
 local expected_endpoint "https://idpms-qa.worldbank.org/disseminate/sdmx"
 local code_frame_exists 110
@@ -38,10 +34,12 @@ finally:
 
 def _pilot_compare():
     """Compare the frame with the reference: request, environment, age, cells."""
-    path = Path(Macro.getLocal("pilot_reference"))
+    case = Macro.getLocal("case")
+    base = Path(Macro.getLocal("pilot_reference"))
+    path = pilot_stubs.reference.case_path(base, case)
     request = {name: Macro.getLocal("got_" + name)
-               for name in ("endpoint", "agency", "dataflow", "key", "start")}
-    Macro.setLocal("code", pilot_stubs.comparison_code("kenya", str(path), request))
+               for name in ("endpoint", "agency", "dataflow", "key", "filters", "start", "end")}
+    Macro.setLocal("code", pilot_stubs.comparison_code(case, str(base), request, case=case))
     record = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
     Macro.setLocal("reference_time", str(record.get("retrieved_at", "")))
 
@@ -66,47 +64,67 @@ quietly python query
 local python_version `r(version)'
 pilot_state before
 
-// ---- 1. The Kenya download into a new frame ----
-pilot_capture `"`message'"' stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) frame(kenya)
-local got_rc = r(rc)
-foreach name in frame N k agency dataflow key start endpoint pyxcore_version ///
-    python_version version {
-    local got_`name' `"`r(`name')'"'
-}
-if `got_rc' != 0 pilot_fail live_get_returned_`got_rc'
-assert "`c(frame)'" == "default"
-assert "`got_frame'" == "kenya"
-assert "`got_agency'" == "WB.DEC"
-assert "`got_dataflow'" == "DF_WDI_POPULATION"
-assert "`got_key'" == "KEN.POP._T._T._T.PS.A"
-assert "`got_start'" == "2015"
-assert "`got_endpoint'" == "`expected_endpoint'"
-assert "`got_pyxcore_version'" == "`expected_pyxcore'"
-assert "`got_python_version'" == "`python_version'"
-assert "`got_version'" == "`expected_command'"
-assert `got_N' > 0 & `got_k' > 0
-frame kenya {
-    assert _N == `got_N'
-    assert c(k) == `got_k'
-}
-pilot_assert_message `"`message'"' "frame kenya created, `got_N' rows and `got_k' columns"
+// ---- 1. One reference per request, including the end period ----
+local flow agency(WB.DEC) dataflow(DF_WDI_POPULATION)
+local names REF_AREA=KEN INDICATOR=POP SEX=_T AGE=_T URBANIZATION=_T UNIT_MEASURE=PS FREQ=A
+local options_kenya `flow' key(KEN.POP._T._T._T.PS.A) start(2015)
+local options_named `flow' filters(`names') start(2015)
+local options_range `flow' filters(`names') start(2015) end(2020)
+local options_rice agency(TN1) dataflow(MILLED_RICE) key(*)
 
-// ---- 2. Equal to the same-run reference, as exact text ----
-// Same request (r() against the record), same Python environment, reference
-// at most one hour old, same columns in the same order, same rows, and every
-// cell equal as text.
-python: _pilot_compare()
-if "`code'" != "" {
-    display as error "The Kenya frame differs from the reference: `code'"
-    pilot_fail live_`code'
+foreach case in kenya named range rice {
+    pilot_capture `"`message'"' stdata360 get, `options_`case'' frame(`case')
+    local got_rc = r(rc)
+    foreach name in frame N k agency dataflow key filters start end endpoint ///
+        pyxcore_version python_version version text_measures {
+        local got_`name' `"`r(`name')'"'
+    }
+    if `got_rc' != 0 pilot_fail live_`case'_returned_`got_rc'
+    assert "`c(frame)'" == "default" & "`got_frame'" == "`case'"
+    assert "`got_endpoint'" == "`expected_endpoint'"
+    assert "`got_pyxcore_version'" == "`expected_pyxcore'"
+    assert "`got_python_version'" == "`python_version'"
+    assert "`got_version'" == "`expected_command'" & "`got_text_measures'" == ""
+    assert `got_N' > 0 & `got_k' > 0
+    frame `case' {
+        assert _N == `got_N' & c(k) == `got_k'
+        assert "`:type TIME_PERIOD'" == "int" & "`:type OBS_VALUE'" == "double"
+        if "`case'" == "rice" {
+            assert _N == 97
+            quietly count if OBS_VALUE == .
+            assert r(N) == 3
+        }
+        else {
+            assert REF_AREA == "KEN" & INDICATOR == "POP" & SEX == "_T" & AGE == "_T"
+            assert URBANIZATION == "_T" & UNIT_MEASURE == "PS" & FREQ == "A"
+            isid TIME_PERIOD
+            if "`case'" == "range" {
+                assert _N == 6 & inrange(TIME_PERIOD, 2015, 2020)
+                quietly summarize TIME_PERIOD, meanonly
+                assert r(min) == 2015 & r(max) == 2020
+            }
+        }
+    }
+    pilot_assert_message `"`message'"' "frame `case' created, `got_N' rows and `got_k' columns"
+    pilot_numbers `case'
+    python: _pilot_compare()
+    if "`code'" != "" pilot_fail live_`case'_`code'
+    display as result "LIVE: `case' matched `got_N' rows, `got_k' columns, reference `reference_time'"
+    if "`case'" == "kenya" local kenya_N `got_N'
 }
 
-// ---- 3. Equal again after conversion to numbers, in a copy ----
+// ---- 2. Compare the two complete Kenya frames directly, in source order ----
+tempfile by_key
+frame copy kenya key_copy
+frame key_copy: quietly save `"`by_key'"'
+frame drop key_copy
+frame named: cf _all using `"`by_key'"', all
+
+// ---- 3. Keep the independent check against the original Kenya CSV ----
 python: _pilot_reference_numbers()
 frame copy kenya pilot_numbers
 frame pilot_numbers {
     keep TIME_PERIOD OBS_VALUE
-    destring TIME_PERIOD OBS_VALUE, replace
     rename (TIME_PERIOD OBS_VALUE) (year population)
     recast double year population
     isid year, sort
@@ -118,7 +136,7 @@ frame pilot_reference_numbers {
     // asdouble does not promote columns that Stata reads as whole numbers.
     recast double year population
     isid year, sort
-    assert _N == `got_N'
+    assert _N == `kenya_N'
     assert year == year[1] + _n - 1
     assert !missing(population) & population > 0
     cf year population using `"`frame_numbers'"', all
@@ -129,6 +147,17 @@ frame drop pilot_reference_numbers
 // ---- 4. Refused requests and a valid request with no data ----
 pilot_state downloaded
 local options agency(WB.DEC) frame(pilot_new)
+pilot_capture `"`message'"' stdata360 get, `options' dataflow(DF_WDI_POPULATION) filters(WRONG_NAME=KEN)
+assert r(rc) == 8371
+pilot_assert_message `"`message'"' "Names must match exactly, including capital letters."
+pilot_assert_message `"`message'"' "WRONG_NAME"
+pilot_assert_message `"`message'"' "REF_AREA"
+pilot_assert_state downloaded
+pilot_capture `"`message'"' stdata360 get, `options' dataflow(DF_WDI_POPULATION) filters(REF_AREA=XXX)
+assert r(rc) == 8371
+pilot_assert_message `"`message'"' "REF_AREA has no code XXX in dataset DF_WDI_POPULATION."
+pilot_assert_message `"`message'"' "Codes must match exactly, including capital letters."
+pilot_assert_state downloaded
 pilot_capture `"`message'"' stdata360 get, `options' dataflow(DF_WDI_POPULATION) key(XXX.POP._T._T._T.PS.A) start(2015)
 assert r(rc) == 8371
 pilot_assert_message `"`message'"' "REF_AREA has no code XXX in dataset DF_WDI_POPULATION."
@@ -152,7 +181,9 @@ assert r(rc) == `code_frame_exists'
 pilot_assert_message `"`message'"' "frame kenya already exists"
 
 // ---- 6. Everything else is as it was ----
-frame drop kenya
+pilot_assert_state downloaded
+foreach case in kenya named range rice {
+    frame drop `case'
+}
 pilot_assert_state before
-display as result "LIVE: frame kenya had `got_N' rows and `got_k' columns, equal to the reference made at `reference_time'"
 pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')

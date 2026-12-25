@@ -1,7 +1,7 @@
 v 3
 d stdata360. Download World Bank Data360 data into Stata (pilot)
 d
-d Pilot version 0.4.0. It uses the Data360 test service and is not a release.
+d Pilot version 0.5.0. It uses the Data360 test service and is not a release.
 d The Python library py-xcore makes every request to Data360.
 d Check and get run py-xcore in a separate program. They use the private
 d Python when setup has completed it, or the Python that Stata is set to.
@@ -10,7 +10,7 @@ d Requires: Stata 16 or later, Python 3.11 to 3.14, py-xcore 0.9.0
 d (stdata360 setup installs both on a Mac)
 d On a Mac, type stdata360 setup if needed. Then type stdata360 check.
 d
-d Distribution-Date: 20261223
+d Distribution-Date: 20261224
 d
 f stdata360.ado
 f stdata360.sthlp

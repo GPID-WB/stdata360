@@ -1,7 +1,6 @@
 {smcl}
-{* *! version 0.4.0  23dec2026}{...}
+{* *! version 0.5.0  24dec2026}{...}
 {vieweralsosee "[D] frames intro" "help frames intro"}{...}
-{vieweralsosee "[D] destring" "help destring"}{...}
 {vieweralsosee "[P] PyStata integration" "help python"}{...}
 {vieweralsosee "[R] net" "help net"}{...}
 {viewerjumpto "Pilot notice" "stdata360##pilot"}{...}
@@ -10,7 +9,7 @@
 {viewerjumpto "Options" "stdata360##options"}{...}
 {viewerjumpto "Setting up Python" "stdata360##setup"}{...}
 {viewerjumpto "If setup is not available" "stdata360##manual"}{...}
-{viewerjumpto "Updating from 0.3.0" "stdata360##update"}{...}
+{viewerjumpto "Updating the package" "stdata360##update"}{...}
 {viewerjumpto "Examples" "stdata360##examples"}{...}
 {viewerjumpto "Stored results" "stdata360##results"}{...}
 {viewerjumpto "Failure codes" "stdata360##failures"}{...}
@@ -29,7 +28,7 @@
 {title:Pilot notice}
 
 {pstd}
-This is a pilot version for trying out with colleagues. It is not a release.
+This is pilot version 0.5.0 for trying out with colleagues. It is not a release.
 
 {phang}
 o It uses only the Data360 test service, at
@@ -51,8 +50,7 @@ that folder, and never changes your permanent Python setting. See
 {help stdata360##setup:Setting up Python}.
 
 {phang}
-o One successful query has been tested: Kenya's total population. See
-{help stdata360##examples:Examples}.
+o Start with Kenya's total population in {help stdata360##examples:Examples}.
 
 {phang}
 o You need access to the test service.
@@ -62,10 +60,8 @@ o You need access to the test service.
 development. When the library becomes stable, {cmd:stdata360} will change too:
 its commands, options, stored results and the layout of the frame may all
 change, and do-files written for this version may need changes. After each
-update, read this help file again. What you can rely on now is
-{cmd:stdata360 check} and the Kenya example. Kenya is the only tested
-download that returns data. Please tell us what you try and what fails: see
-{help stdata360##problems:Reporting problems}.
+update, read this help file again. Please tell us what you try and what
+fails. See {help stdata360##problems:Reporting problems}.
 
 
 {marker syntax}{...}
@@ -88,7 +84,8 @@ Download one table into a new frame
 
 {p 8 17 2}
 {cmd:stdata360 get}{cmd:,} {opt agency(string)} {opt dataflow(string)}
-{opt key(string)} {opt start(string)} {opt frame(name)}
+{c -(}{opt filters(string)} | {opt key(string)}{c )-} [{opt start(string)}
+{opt end(string)} {opt frame(string)}]
 
 {synoptset 20}{...}
 {synopthdr}
@@ -96,14 +93,17 @@ Download one table into a new frame
 {synopt:{opt agency(string)}}the agency that owns the dataset{p_end}
 {synopt:{opt dataflow(string)}}the dataset, which Data360 calls a
 dataflow{p_end}
+{synopt:{opt filters(string)}}the names and codes that pick the series{p_end}
 {synopt:{opt key(string)}}the series key: codes that pick the series{p_end}
 {synopt:{opt start(string)}}the first period to download{p_end}
-{synopt:{opt frame(name)}}the name of the new frame for the data{p_end}
+{synopt:{opt end(string)}}the last period to download{p_end}
+{synopt:{opt frame(string)}}the name of the new frame for the data{p_end}
 {synoptline}
 {p2colreset}{...}
 {pstd}
-All five options are required. {cmd:stdata360 get} has no other option.
-{cmd:stdata360 setup} and {cmd:stdata360 check} take no option.
+Give {opt agency()} and {opt dataflow()}, and exactly one of {opt filters()}
+or {opt key()}. {opt start()}, {opt end()} and {opt frame()} are optional.
+{cmd:stdata360 setup} and {cmd:stdata360 check} take no arguments or options.
 
 
 {marker description}{...}
@@ -146,16 +146,16 @@ the data you already have open and does not replace them. See
 What {cmd:stdata360 get} does, in order:
 
 {phang}
-1. It reads the options. If the frame already exists, it stops here. It never
-overwrites a frame, and it stops before anything is downloaded.
+1. It reads the options and sets aside room for the new frame. If the
+requested name is in use or Stata has no room, it stops before downloading.
 
 {phang}
 2. It runs the setup check. If the check fails, it stops with the same
 message and code as {cmd:stdata360 check}.
 
 {phang}
-3. It passes the four query values to py-xcore, unchanged. The library
-returns the table. If Data360 has no data for a valid request,
+3. It asks py-xcore to download the table using the series and periods
+requested. If Data360 has no data for a valid request,
 {cmd:stdata360 get} stops with code 8372 and creates no frame.
 
 {phang}
@@ -170,9 +170,25 @@ current frame, and your current data are not touched. The new frame has no
 file name and is marked as unsaved.
 
 {pstd}
-Every column arrives as text (a string variable), including the year and the
-value. {help stdata360##examples:Examples} shows the one line that turns them
-into numbers.
+The command keeps the numbers that py-xcore delivers. A measure is a
+column of values such as {cmd:OBS_VALUE}. A text measure with no list of
+codes becomes a number column if it has at least one nonblank entry and
+every nonblank entry is a number Stata can store. If an entry such as
+{cmd:<0.1} prevents the conversion, the whole measure stays text. The
+command names the column and shows the first entry that it could not
+convert. Codes such as {cmd:01} stay text, with their leading zeros.
+
+{pstd}
+A {cmd:TIME_PERIOD} column with four-digit years and optional blanks holds
+numbers. Periods written as quarters or months stay text. A blank cell
+becomes {cmd:.} in a number column and {cmd:""} in a text column.
+
+{pstd}
+When Data360 defines a column as {cmd:Float}, py-xcore delivers about seven
+digits of precision. Stata usually stores these numbers in a {cmd:float}.
+Stata uses a {cmd:double}, which holds about 16 digits, if the column has a
+number too large or too close to zero for a {cmd:float} to keep. It keeps the
+numbers py-xcore delivered, with the precision they already had.
 
 
 {marker options}{...}
@@ -187,31 +203,42 @@ tested example it is {cmd:WB.DEC}.
 dataflow. In the tested example it is {cmd:DF_WDI_POPULATION}.
 
 {phang}
+{opt filters(string)} picks series by name. Write a name, an equals sign,
+and one or more codes, as in {cmd:filters(REF_AREA=KEN COL SEX=F)}. Spaces or
+commas can separate the words. Match the dataset's names and codes exactly,
+including capital letters. Use plain codes without quotes or operators such
+as {cmd:ne:}. Give each name once. A wrong name brings up the available
+names. Only columns that have a list of codes are accepted, because without a
+list nobody can check what was typed. For any other column, such as a source,
+download first and then use {helpb keep:keep if}. Use {opt start()} and
+{opt end()} for {cmd:TIME_PERIOD}.
+
+{phang}
 {opt key(string)} is the series key. It is a list of codes, with a dot
 between them, that picks the series you want. In the tested example it is
 {cmd:KEN.POP._T._T._T.PS.A}. Its seven codes are, in order: the country
 ({cmd:KEN}, Kenya), the indicator ({cmd:POP}, population), sex, age and
 urbanization (each {cmd:_T}, the total), the unit of measure ({cmd:PS}), and
-the frequency ({cmd:A}, yearly). The same codes come back in the first seven
-columns of the result.
+the frequency ({cmd:A}, yearly). Use {cmd:key(*)} to ask for the whole
+dataset. It can be large and can take a long time to download.
 
 {phang}
-{opt start(string)} is the first period to download. In the tested example it
-is the year {cmd:2015}.
+{opt start(string)} and {opt end(string)} set the first and last periods to
+download, including those periods. If a bound is omitted, that end of the
+range is open. For yearly data, give years such as {cmd:start(2015)} and
+{cmd:end(2020)}.
 
 {phang}
-{opt frame(name)} is the name of the new frame that receives the data. It
-must be a valid Stata name that does not start with two underscores
-({cmd:__}), and the frame must not exist yet. To see the frames you have, type
+{opt frame(string)} gives the new frame a valid, unused Stata name. Names
+that begin with two underscores ({cmd:__}) are reserved. If you omit
+{opt frame()}, the command picks the first free name in the list
+{cmd:data360_1}, {cmd:data360_2}, and so on. It shows the name and stores it
+in {cmd:r(frame)}. To see the frames you have, type
 {stata "frames dir":frames dir}.
 
 {pstd}
-Stata does not check the first four values. It passes them to py-xcore as
-text, and runs no Stata macro written inside them. As with any Stata option,
-spaces at the start and end of a value, and one pair of double quotes around
-it, are removed first. Each value can hold at most 5,000 bytes (see
-{help stdata360##failures:Failure codes} for bytes). The
-Kenya example is the only tested query that returns data.
+Each query option can hold up to 5,000 bytes. See
+{help stdata360##failures:Failure codes} for what a byte is.
 
 
 {marker setup}{...}
@@ -362,17 +389,24 @@ to change the one Stata is set to, restart Stata before typing
 
 
 {marker update}{...}
-{title:Updating from 0.3.0}
+{title:Updating from 0.4.0}
 
 {pstd}
 Install the package again from the same place with {cmd:replace}, then type
-{cmd:stdata360 check}. You can do this in the same Stata session. Version
-0.4.0 uses the private Python completed by the earlier setup, so you can
-skip setup if your check passes.
+{cmd:stdata360 check}. You can do this in the same Stata session. If the
+check passes, you can use the Python already set up.
 
 {pstd}
-If a do-file uses {cmd:r(switched)} or {cmd:r(restart_needed)}, delete those
-lines. Version 0.4.0 no longer returns those results.
+{cmd:OBS_VALUE} and yearly {cmd:TIME_PERIOD} now hold numbers in the Kenya
+example. The old line {cmd:keep if TIME_PERIOD == "2020"} stops with a type
+error because it compares a number to text. Use
+{cmd:keep if TIME_PERIOD == 2020}. Remove any {cmd:destring} step used to
+convert those columns.
+
+{pstd}
+{opt start()} and {opt frame()} are now optional. {opt filters()} and
+{opt end()} are new. The download now stores {cmd:r(filters)}, {cmd:r(end)}
+and {cmd:r(text_measures)}.
 
 {pstd}
 If you set up Python by hand: the separate program ignores two settings that
@@ -388,36 +422,38 @@ add folders where Python looks for libraries: {cmd:PYTHONPATH} and Stata's
 {phang2}{stata "stdata360 check":. stdata360 check}{p_end}
 
 {pstd}
-Download Kenya's total population, yearly, from 2015, into a new frame named
-{cmd:kenya}. This is the tested example. Type it all on one line.{p_end}
-{phang2}{cmd:. stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) frame(kenya)}{p_end}
+Choose Kenya's total population by name, yearly from 2015 through 2020.
+Type the command on one line.{p_end}
+{phang2}{cmd:. stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) filters(REF_AREA=KEN INDICATOR=POP SEX=_T AGE=_T URBANIZATION=_T UNIT_MEASURE=PS FREQ=A) start(2015) end(2020)}{p_end}
 
 {pstd}
-You stay in your current frame. Look at the first rows of the new
-frame{p_end}
+Use all seven names to pick one series. If you leave out a name, all
+available categories for that name come back. With no {opt frame()}, the
+command uses {cmd:data360_1} if that name is free and tells you which name
+it used.{p_end}
+
+{pstd}
+Choose the same data by key and name the new frame {cmd:kenya}.{p_end}
+{phang2}{cmd:. stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) end(2020) frame(kenya)}{p_end}
+
+{pstd}
+Browse the first rows while staying in your current frame.{p_end}
 {phang2}{cmd:. frame kenya: list TIME_PERIOD OBS_VALUE in 1/5}{p_end}
 
 {pstd}
-Every column arrives as text. Turn the year and the value into
-numbers{p_end}
-{phang2}{cmd:. frame kenya: destring TIME_PERIOD OBS_VALUE, replace}{p_end}
-
-{pstd}
 Work inside the new frame. To go back later, type {cmd:frame change} and the
-name of your earlier frame ({cmd:default}, unless you changed it){p_end}
+name of your earlier frame ({cmd:default}, unless you changed it).{p_end}
 {phang2}{cmd:. frame change kenya}{p_end}
 
 {pstd}
-Run the example again. The frame must not exist, so drop it first, from
-another frame{p_end}
+If you no longer need the frame, drop it from another frame before reusing
+the name.{p_end}
 {phang2}{cmd:. frame drop kenya}{p_end}
 
 {pstd}
-On 3 December 2026 the test service returned 36 rows and 12 columns for this
-example: {cmd:REF_AREA}, {cmd:INDICATOR}, {cmd:SEX}, {cmd:AGE},
-{cmd:URBANIZATION}, {cmd:UNIT_MEASURE}, {cmd:FREQ}, {cmd:TIME_PERIOD},
-{cmd:OBS_VALUE}, {cmd:UNIT_MULT}, {cmd:OBS_STATUS} and {cmd:DECIMALS}. The
-data can change, so do not count on these numbers.
+To ask for the entire dataset, use {cmd:key(*)}. This can be a large
+download and the new frame may need a lot of memory.{p_end}
+{phang2}{cmd:. stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(*)}{p_end}
 
 
 {marker results}{...}
@@ -473,8 +509,13 @@ succeeds:
 {synopt:{cmd:r(k)}}number of columns (variables) in the frame{p_end}
 {synopt:{cmd:r(agency)}}the agency, as passed to py-xcore{p_end}
 {synopt:{cmd:r(dataflow)}}the dataflow, as passed to py-xcore{p_end}
-{synopt:{cmd:r(key)}}the series key, as passed to py-xcore{p_end}
-{synopt:{cmd:r(start)}}the first period, as passed to py-xcore{p_end}
+{synopt:{cmd:r(key)}}the series key, empty when omitted{p_end}
+{synopt:{cmd:r(filters)}}the filter text Stata passes to the separate
+program, empty when omitted{p_end}
+{synopt:{cmd:r(start)}}the first period requested, empty when omitted{p_end}
+{synopt:{cmd:r(end)}}the last period requested, empty when omitted{p_end}
+{synopt:{cmd:r(text_measures)}}names of measures that stayed text because
+an entry could not be converted, separated by spaces. Empty if none{p_end}
 {synopt:{cmd:r(endpoint)}}address of the service that was used{p_end}
 {synopt:{cmd:r(pyxcore_version)}}installed version of py-xcore{p_end}
 {synopt:{cmd:r(python_version)}}version of the Python that the download ran{p_end}
@@ -494,11 +535,12 @@ do-file, you can read it in {cmd:_rc} after {helpb capture}.
 {synopthdr:Code}
 {synoptline}
 {synopt:{cmd:198}}{cmd:syntax}. The subcommand is missing or is not
-{cmd:setup}, {cmd:check} or {cmd:get}, {cmd:setup} or {cmd:check} was given
-a word or an option, an option of {cmd:get} is missing or not valid, a word comes
-before the comma, a value is longer than 5,000 bytes, or the frame name
-is not a valid Stata name or starts with two underscores. This is Stata's
-standard code.{p_end}
+{cmd:setup}, {cmd:check} or {cmd:get}, or the command has an invalid option
+or extra words. Give {opt agency()} and {opt dataflow()} and exactly one of
+{opt key()} and {opt filters()}. With both, Data360 would ignore the
+filters. Each query option must be valid UTF-8 (the way Stata reads text)
+and no longer than 5,000 bytes. Give {opt frame()} a valid Stata name
+without two underscores at the start. This is Stata's standard code.{p_end}
 {synopt:{cmd:110}}{cmd:frame_exists}. The frame named in {opt frame()}
 already exists. Nothing is downloaded. Choose another name, or drop the frame
 first. This is Stata's standard code.{p_end}
@@ -518,17 +560,18 @@ not version 0.9.0.{p_end}
 {synopt:{cmd:8366}}{cmd:download_failed}. The download failed. Your request may
 be fine. Try again later. If the service could not be reached, check your
 internet connection. The message also shows what py-xcore reported.{p_end}
-{synopt:{cmd:8367}}{cmd:transfer_failed}. The table could not be copied
-exactly: a column that is not text, a missing cell, a text longer than 2045
-bytes, a text that holds a NUL character (an invisible character with code
-0), a column name that is not a valid Stata name, is a name Stata reserves
-(such as {cmd:_all} or {cmd:str5}), or is repeated, row labels that are not
-plain row numbers, or a copy that failed or came out incomplete. Column names
-use only plain letters, digits and underscores ({cmd:_}), up to 32 characters.
-The first character must be a plain letter or underscore. A table with rows
-but no columns, or with more than 32,767 columns, also gives 8367.
-A byte is a unit of computer storage: a plain letter or
-digit takes one byte, a letter with an accent takes two or more.{p_end}
+{synopt:{cmd:8367}}{cmd:transfer_failed}. Stata has no room for another frame
+or the table could not be copied exactly. The message may report a copy that
+failed, an unsupported kind of column, a number Stata cannot store safely,
+or a coded column delivered as numbers that may have lost leading zeros.
+The command needs usable column definitions, plain row numbers and between
+1 and 32,767 columns. Column names must be distinct and use only plain
+letters, digits and underscores ({cmd:_}), up to 32 characters. Start a
+name with a plain letter or underscore and avoid names Stata reserves, such
+as {cmd:_all} or {cmd:str5}. A text cell can hold up to 2045 bytes of valid
+text and cannot include NUL, the invisible character with code 0. A byte is
+a unit of computer storage. A plain letter or digit takes one byte. A
+letter with an accent takes two or more.{p_end}
 {synopt:{cmd:8368}}{cmd:setup_unavailable}. {cmd:stdata360 setup} runs on a
 Mac only, for now. The message shows the steps to set up Python by
 hand.{p_end}
@@ -543,18 +586,23 @@ cause.{p_end}
 {synopt:{cmd:8370}}{cmd:python_other_started}. {cmd:stdata360 setup} only.
 Stata is using the private Python that setup would rebuild. Restart Stata,
 then type {cmd:stdata360 setup}.{p_end}
-{synopt:{cmd:8371}}{cmd:request_refused}. A code, key, dataset, agency or
-start period in the request may be wrong. The message points to the part to
-check and shows what py-xcore reported. Codes must match exactly, including
-capital letters. This case used code 8366 before.{p_end}
+{synopt:{cmd:8371}}{cmd:request_refused}. Check the agency, dataset, key,
+filter names and codes, or the periods in {opt start()} and {opt end()}.
+If {opt filters()} is written incorrectly, the message shows an example.
+Match names and codes exactly, including capital letters. A wrong filter
+name brings up the available names. A column without a list of codes cannot
+be used in {opt filters()}.{p_end}
 {synopt:{cmd:8372}}{cmd:no_data}. Data360 has no data for this valid request.
-Try other years in {opt start()} or another {opt key()}. No frame is
-created.{p_end}
+Try other periods in {opt start()} and {opt end()}, or change {opt key()}
+or {opt filters()}.{p_end}
 {synopt:{cmd:8373}}{cmd:program_failed}. The separate Python program did not
 return a usable result. The message shows the last lines the program wrote,
 if available.{p_end}
 {synoptline}
 {p2colreset}{...}
+
+{pstd}
+An interruption uses Stata's code 1.
 
 {pstd}
 For codes 8361 to 8365 and 8368 to 8370, the message says what was found,
@@ -583,28 +631,19 @@ delete the folder.
 {title:Pilot limits}
 
 {phang}
-o Text columns only. Every column arrives as text. A table that holds
-anything else is refused with code 8367 (see
-{help stdata360##failures:Failure codes}). Nothing is renamed or converted.
-
-{phang}
-o One tested query that returns data: the Kenya example. Other values are
-passed to the library as text.
-
-{phang}
-o No list. There is no {cmd:stdata360 list} yet, so you cannot browse or
-search datasets from Stata.
+o There is no {cmd:stdata360 list} yet. Use the names and codes from the
+dataset. If you give a wrong name in {opt filters()}, the error shows the
+available names.
 
 {phang}
 o No metadata. Information about the dataset, such as its source and units,
 is not transferred. Variables get no labels.
 
 {phang}
-o No other option. There is no end period, no {cmd:replace}, and no choice of
-service.
+o Each download uses a fresh frame. The pilot runs on the test service.
 
 {phang}
-o The test service only, and py-xcore 0.9.0 only.
+o The pilot uses py-xcore 0.9.0.
 
 {phang}
 o {cmd:stdata360 setup} on a Mac only. There is no option to remove the
@@ -660,7 +699,12 @@ o Python from Anaconda or from the operating system.
 o The production service.
 
 {phang}
-o Other datasets and other frequencies.
+o Frequencies other than yearly.
+
+{phang}
+o Datasets other than the two tested ones: Kenya's population
+({cmd:WB.DEC}, {cmd:DF_WDI_POPULATION}) and milled rice ({cmd:TN1},
+{cmd:MILLED_RICE}).
 
 {phang}
 o Pressing Break in the Stata window during a download. The terminal test
@@ -710,6 +754,6 @@ tokens.
 {title:Also see}
 
 {psee}
-Help: {help frames intro}, {helpb destring}, {helpb python}, {helpb net}
+Help: {help frames intro}, {helpb python}, {helpb net}
 {p_end}
 

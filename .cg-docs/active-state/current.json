@@ -1,17 +1,17 @@
 {
   "schemaVersion": "compound-gpid-active-state-v1",
-  "updatedAt": "2026-12-23T00:00:00Z",
+  "updatedAt": "2026-12-24T00:00:00Z",
   "workflow": "/cg-work",
   "status": "completed",
-  "branch": "feat/run-py-xcore-outside-stata",
-  "plan": ".cg-docs/plans/2026-12-23-run-py-xcore-outside-stata.md",
-  "executionReport": ".cg-docs/work-reports/2026-12-23-run-py-xcore-outside-stata.md",
+  "branch": "feat/numbers-names-default-frames",
+  "plan": ".cg-docs/plans/2026-12-24-numbers-names-default-frames.md",
+  "executionReport": ".cg-docs/work-reports/2026-12-24-numbers-names-default-frames.md",
   "currentPhase": null,
   "evidenceStatus": [
     {
       "id": "V1",
       "status": "passed",
-      "ref": "139 Python tests"
+      "ref": "162 Python tests"
     },
     {
       "id": "V2",
@@ -21,35 +21,30 @@
     {
       "id": "V3",
       "status": "passed",
-      "ref": "case hosted stops with 8370 on version 0.3.0"
+      "ref": "live Kenya by key and by name, and MILLED_RICE, equal the library's tables"
     },
     {
       "id": "V4",
       "status": "passed",
-      "ref": "live Kenya equals the reference; live setup passed"
+      "ref": "execution report: 17 deliberate errors, all caught"
     },
     {
       "id": "V5",
       "status": "passed",
-      "ref": "execution report: every deliberate error is caught"
+      "ref": "execution report: independent review, no open finding"
     },
     {
       "id": "V6",
-      "status": "passed",
-      "ref": "execution report: two independent reviews, no open finding"
-    },
-    {
-      "id": "V7",
       "status": "pending",
       "ref": "commit status local/pilot-checks on the pull request's final commit"
     },
     {
-      "id": "V8",
+      "id": "V7",
       "status": "pending",
-      "ref": "owner's test before the merge; recorded on the pull request"
+      "ref": "the owner's test before the merge; recorded on the pull request"
     }
   ],
   "unresolvedDecisions": [],
   "artifactRefs": [],
-  "nextCommand": "/cg-plan step 3 of roadmap.json: numeric values as numbers, and data chosen by name (ClickUp 1gar0bkq2jj, 1gar0bkq2jk)"
+  "nextCommand": "/cg-plan step 4 of roadmap.json: list datasets and show a dataset's dimensions and codes (ClickUp 1gar0bkq2jm)"
 }

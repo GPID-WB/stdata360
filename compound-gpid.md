@@ -2,7 +2,7 @@
 project-name: "stdata360"
 team: "DECDG / GPID -- World Bank"
 created: "2026-12-01"
-last-reviewed: "2026-12-23"
+last-reviewed: "2026-12-24"
 ---
 
 # stdata360
@@ -23,4 +23,4 @@ stdata360 lets Stata users download Data360 data. It calls a separate Python pac
 
 ## Current Focus
 
-Step 2 of the roadmap (ClickUp 1gar0bkq2jh) runs py-xcore as a separate program so that `check` and `get` work even when Python is already running inside Stata. Follow `.cg-docs/plans/2026-12-23-run-py-xcore-outside-stata.md`. Step 3 brings numeric values into Stata as numbers (ClickUp 1gar0bkq2jj) and lets users choose data by name (ClickUp 1gar0bkq2jk).
+Step 3 of the roadmap is pilot version 0.5.0. It brings values and yearly periods into Stata as numbers (ClickUp 1gar0bkq2jj), lets users choose data by name with `filters()` (ClickUp 1gar0bkq2jk), and names the frame when `frame()` is omitted (ClickUp 1gar0bkpax5). Follow `.cg-docs/plans/2026-12-24-numbers-names-default-frames.md`.

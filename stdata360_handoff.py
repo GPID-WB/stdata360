@@ -7,9 +7,11 @@ The result file tells Stata when the messages and data are ready to read.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 import warnings
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from platform import python_version
 from dataclasses import dataclass
@@ -18,7 +20,7 @@ from importlib.metadata import PackageNotFoundError, distribution
 from typing import Any
 
 # Must equal the version of stdata360.ado. The command compares the two.
-HANDOFF_VERSION = "0.4.0"
+HANDOFF_VERSION = "0.5.0"
 
 PYXCORE_MODULE = "py_xcore"
 PYXCORE_DISTRIBUTION = "py-xcore"
@@ -168,6 +170,17 @@ class Table:
     names: list[Any]
     columns: list[list[Any]]
     rows: int
+    dtypes: list[Any]
+
+
+@dataclass(frozen=True)
+class Column:
+    """Values ready for Stata, with the first reason a measure stayed text."""
+
+    name: str
+    kind: str
+    cells: list[Any]
+    example: str = ""
 
 
 def make_client(endpoint: str) -> Any:
@@ -192,10 +205,13 @@ def download_failure(error: Exception, *, agency: str, dataflow: str) -> GetFail
             refused, f"  {error.component} has no code {codes} in dataset {dataflow}.",
             "  Codes must match exactly, including capital letters.", detail,
         ])
+    selection = "key() or filters(), start() and end()"
     if isinstance(error, QueryError):
         return GetFailure("request_refused", "query", [
             refused, "  py-xcore refused the request before sending it. "
-                     "Check agency(), dataflow(), key() and start().", detail,
+                     f"Check agency(), dataflow(), {selection}. "
+                     "Names must match exactly, including capital letters. "
+                     "For TIME_PERIOD use start() and end().", detail,
         ])
     failed = "stdata360: the download failed."
     retry = "  Your request may be fine. Try again later."
@@ -206,10 +222,10 @@ def download_failure(error: Exception, *, agency: str, dataflow: str) -> GetFail
     structure = "/structure/" in error.url.partition("?")[0]
     if status == 404:
         message = (f"Data360 has no dataset {dataflow} in agency {agency}." if structure else
-                   "The service found nothing for this request. Check key() and start().")
+                   f"The service found nothing for this request. Check {selection}.")
         return GetFailure("request_refused", "not_found", [refused, f"  {message}", detail])
     if status == 400:
-        options = "agency() and dataflow()" if structure else "key() and start()"
+        options = "agency() and dataflow()" if structure else selection
         return GetFailure("request_refused", "bad_request", [
             refused, f"  The service did not accept the request. Check {options}.", detail,
         ])
@@ -225,25 +241,89 @@ def download_failure(error: Exception, *, agency: str, dataflow: str) -> GetFail
     ])
 
 
-def download(*, endpoint: str, agency: str, dataflow: str, key: str, start: str) -> Any:
-    """Pass the request unchanged to py-xcore and close the client on every path."""
+def parse_filters(text: str) -> dict[str, list[str]]:
+    """A word followed by = starts a new list, even with spaces around it."""
+    invalid = GetFailure("request_refused", "filters", [
+        "stdata360: filters() needs each name once, followed by = and one or more codes.",
+        "  Use plain codes without quotes or operators. Example: filters(AREA=A B, GROUP=C).",
+    ])
+    words = text.replace(",", " ").replace("=", " = ").split()
+    if not words or '"' in text:
+        raise invalid
+    filters = {}
+    codes = []
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word == "=":
+            raise invalid
+        if i + 1 < len(words) and words[i + 1] == "=":
+            if word in filters or (filters and not codes):
+                raise invalid
+            codes = []
+            filters[word] = codes
+            i += 2
+        else:
+            # Operators can bypass py-xcore's check of codes.
+            if not filters or ":" in word:
+                raise invalid
+            codes.append(word)
+            i += 1
+    if not codes:
+        raise invalid
+    return filters
+
+
+def check_filter_columns(filters: dict[str, list[str]], structure: Any, dataflow: str) -> None:
+    """Refuse a filter on a column without a list of codes.
+
+    py-xcore checks codes only against such a list. In any other column, a
+    typing mistake (such as a forgotten =) would change the request in silence.
+    """
+    from pysdmx.model import Codelist, Schema
+
+    if not isinstance(structure, Schema):
+        return  # check_table refuses the table.
+    listed = {item.id for item in structure.components if isinstance(item.enumeration, Codelist)}
+    for name in filters:
+        if name not in listed:
+            raise GetFailure("request_refused", "uncoded_filter", [
+                f"stdata360: filters() cannot be used with {name}, so no frame was made.",
+                f"  {name} has no list of codes in dataset {dataflow}, so a typing mistake "
+                "would go unnoticed.",
+                f"  Leave {name} out and keep the rows you need after the download. "
+                "Also check that every name in filters() is followed by =.",
+            ])
+
+
+def download(*, endpoint: str, agency: str, dataflow: str, key: str, filters: str,
+             start: str, end: str) -> Any:
+    """Keep the structure as well as the data. Close the client on every path."""
     from py_xcore import PyXcoreError
 
+    if bool(key) == bool(filters):
+        raise GetFailure("request_refused", "selection", [
+            "stdata360: give exactly one of key() or filters().",
+        ])
+    choices = parse_filters(filters) if filters else None
     try:
         client = make_client(endpoint)
         try:
-            result = client.get_data(agency, dataflow, key=key, start_period=start)
+            dataset = client.get_data(agency, dataflow, key=key or None, filters=choices,
+                                      start_period=start or None, end_period=end or None)
         finally:
             client.close()
     except PyXcoreError as error:
         raise download_failure(error, agency=agency, dataflow=dataflow) from error
-    return result.data
+    if choices:
+        check_filter_columns(choices, getattr(dataset, "structure", None), dataflow)
+    return dataset
 
 
 def read_table(data: Any) -> Table:
     """Read names and cells from the library's pandas table, by position.
 
-    Cells keep their Python values; a missing cell becomes ``None``. The row
+    Keep the types: both float sizes become Python floats. The row
     labels (the pandas index) are not copied, so they must be plain row
     numbers: no name, one level, whole numbers, each once, in increasing
     order. Gaps are allowed, because pysdmx drops deleted rows without
@@ -264,9 +344,11 @@ def read_table(data: Any) -> Table:
     columns = []
     for index in range(len(names)):
         column = data.iloc[:, index]
-        columns.append([None if missing else value for value, missing
+        # Arrow distinguishes NaN from null. Both mean missing in Stata.
+        columns.append([None if missing or (isinstance(value, float) and math.isnan(value))
+                        else value for value, missing
                         in zip(column.tolist(), column.isna().tolist(), strict=True)])
-    return Table(names=names, columns=columns, rows=len(data.index))
+    return Table(names=names, columns=columns, rows=len(data.index), dtypes=list(data.dtypes))
 
 
 def _refuse(reason: str, detail: str) -> GetFailure:
@@ -276,21 +358,85 @@ def _refuse(reason: str, detail: str) -> GetFailure:
     ])
 
 
-def check_table(table: Table) -> list[int]:
-    """Check that the table can be copied into Stata exactly, as text.
+NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+FLOAT_MIN, FLOAT_MAX = 2.0 ** -127, (2 - 2.0 ** -23) * 2.0 ** 126
+DOUBLE_MIN, DOUBLE_MAX = Decimal("2.3e-308"), Decimal("8.9e307")
 
-    Pilot rule: complete text columns only. Nothing is renamed or converted.
 
-    Args:
-        table: The table from ``read_table``.
+def measure_number(text: str) -> float | None:
+    """Check the written value before rounding can hide a lost digit or a gap."""
+    if not NUMBER.fullmatch(text):
+        return None
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        return None
+    if value and not DOUBLE_MIN <= value.copy_abs() <= DOUBLE_MAX:
+        return None
+    number = float(value)
+    if value == value.to_integral_value() and value != number:
+        return None
+    return number
 
-    Returns:
-        The width of each column in bytes, at least 1: the text variable
-        type it needs.
 
-    Raises:
-        GetFailure: ``transfer_failed``, with the first reason found.
-    """
+def numeric_column(name: str, cells: list, dtype: Any) -> Column:
+    """Widen a float column if Stata's append would lose even one value."""
+    kind = "float" if dtype.kind == "f" and dtype.itemsize == 4 else "double"
+    for row, value in enumerate(cells, 1):
+        if value is None or value == 0:
+            continue
+        if not float(DOUBLE_MIN) <= abs(value) <= float(DOUBLE_MAX) or value != float(value):
+            raise _refuse("unsafe_number", f"Column {name}, row {row}: Stata cannot store "
+                                           f"{value} exactly as a double.")
+        if kind == "float" and not FLOAT_MIN <= abs(value) <= FLOAT_MAX:
+            kind = "double"
+    return Column(name, kind, cells)
+
+
+def text_column(name: str, cells: list, component: Any, coded: bool) -> Column:
+    """Only an uncoded measure or a column of years can change from text."""
+    from pysdmx.model import Role
+
+    text = []
+    width = 1
+    for row, value in enumerate(cells, 1):
+        if value is None:
+            value = ""
+        if not isinstance(value, str):
+            raise _refuse("not_text", f"Column {name} is not text: row {row} holds a "
+                                      f"{type(value).__name__}.")
+        if "\x00" in value:
+            raise _refuse("nul_character", f"Column {name}, row {row}: the text holds a NUL "
+                                           "character, which a Stata text variable cannot hold.")
+        try:
+            size = len(value.encode("utf-8"))
+        except UnicodeEncodeError as error:
+            raise _refuse("broken_unicode", f"Column {name}, row {row}: the text contains "
+                                            "invalid Unicode.") from error
+        if size > MAX_TEXT_BYTES:
+            raise _refuse("text_too_long", f"Column {name}, row {row}: the text is {size} bytes "
+                                           f"long. A Stata text variable holds at most {MAX_TEXT_BYTES} bytes.")
+        width = max(width, size)
+        text.append(value)
+
+    if component is not None and not coded and any(text):
+        if component.role == Role.MEASURE:
+            numbers = []
+            for value in text:
+                number = measure_number(value) if value else None
+                if value and number is None:
+                    return Column(name, f"str{width}", text, value)
+                numbers.append(number)
+            return Column(name, "double", numbers)
+        if name == "TIME_PERIOD" and all(not v or re.fullmatch("[0-9]{4}", v) for v in text):
+            return Column(name, "int", [int(v) if v else None for v in text])
+    return Column(name, f"str{width}", text)
+
+
+def check_table(table: Table, structure: Any) -> list[Column]:
+    """Match the roles by exact name, preserving the order of the data."""
+    from pysdmx.model import Schema
+
     if not 1 <= len(table.names) <= 32767:
         raise _refuse("column_count", "The table must have between 1 and 32,767 columns.")
     seen: set[str] = set()
@@ -302,44 +448,40 @@ def check_table(table: Table) -> list[int]:
         if name in seen:
             raise _refuse("repeated_name", f"The column name {name} appears more than once.")
         seen.add(name)
-    widths = []
-    for name, cells in zip(table.names, table.columns, strict=True):
-        for row, value in enumerate(cells, 1):
-            if value is not None and not isinstance(value, str):
-                raise _refuse("not_text", f"Column {name} is not text: row {row} holds a "
-                                          f"{type(value).__name__}. This pilot copies text only.")
-        for row, value in enumerate(cells, 1):
-            if value is None:
-                raise _refuse("missing_cell", f"Column {name} has a missing cell in row {row}. "
-                                              "This pilot copies complete columns only.")
-            if "\x00" in value:
-                raise _refuse("nul_character", f"Column {name}, row {row}: the text holds a NUL "
-                                               "character, which a Stata text variable cannot hold.")
-        sizes = []
-        for row, value in enumerate(cells, 1):
-            try:
-                sizes.append(len(value.encode("utf-8")))
-            except UnicodeEncodeError as error:
-                raise _refuse("broken_unicode", f"Column {name}, row {row}: the text contains "
-                                               "invalid Unicode.") from error
-        width = max(sizes, default=0)
-        if width > MAX_TEXT_BYTES:
-            raise _refuse("text_too_long",
-                          f"Column {name}, row {sizes.index(width) + 1}: the text is {width} bytes "
-                          f"long. A Stata text variable holds at most {MAX_TEXT_BYTES} bytes.")
-        widths.append(max(width, 1))
-    return widths
+    if not isinstance(structure, Schema) or not structure.components:
+        raise _refuse("structure", "The dataset has no usable column definitions.")
+    components = {item.id: item for item in structure.components}
+    columns = []
+    for name, cells, dtype in zip(table.names, table.columns, table.dtypes, strict=True):
+        component = components.get(name)
+        coded = component is not None and (component.enumeration is not None
+                                           or component.enum_ref is not None)
+        if dtype.kind in "iu" or (dtype.kind == "f" and dtype.itemsize in (4, 8)):
+            if component is None:
+                raise _refuse("unknown_number", f"Number column {name} has no definition.")
+            if coded:
+                raise _refuse("numeric_code", f"Column {name} contains numeric codes. "
+                                             "A leading zero may already have been lost.")
+            columns.append(numeric_column(name, cells, dtype))
+        elif dtype.kind in "OU":
+            columns.append(text_column(name, cells, component, coded))
+        else:
+            raise _refuse("unsupported_type", f"Column {name} has unsupported type {dtype}.")
+    return columns
 
 
-def write_table(path: Path, table: Table) -> None:
+def write_table(path: Path, columns: list[Column]) -> None:
     """Keep categories as text and protect names that pandas would change."""
     import pandas as pd
 
-    columns = {f"v{i}": cells for i, cells in enumerate(table.columns, 1)}
+    types = {"float": "float32", "double": "float64", "int": "Int16"}
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            data = pd.DataFrame(columns, dtype=object)
+            data = pd.DataFrame({
+                f"v{i}": pd.Series(column.cells, dtype=types.get(column.kind, object))
+                for i, column in enumerate(columns, 1)
+            })
             data.to_stata(path, write_index=False, version=118)
     except Exception as error:
         raise _refuse("write_failed", f"Writing the Stata file failed: {error}") from error
@@ -352,7 +494,7 @@ def stata_text(text: str) -> str:
 
 SETTINGS = ("tested_python", "tested_pyxcore_version", "tested_pyxcore_commit",
             "tested_pyxcore_archive")
-OPTIONS = ("endpoint", "agency", "dataflow", "key", "start")
+OPTIONS = ("endpoint", "agency", "dataflow", "key", "filters", "start", "end")
 
 
 def read_request(mode: str, path: Path) -> dict[str, str]:
@@ -364,21 +506,26 @@ def read_request(mode: str, path: Path) -> dict[str, str]:
     return dict(zip(names, parts[1::2], strict=True))
 
 
-def get_table(request: dict[str, str], path: Path) -> dict[str, str]:
-    data = download(**{name: request[name] for name in OPTIONS})
-    if len(data.index) == 0:
+def get_table(request: dict[str, str], path: Path) -> tuple[dict[str, str], list[str]]:
+    dataset = download(**{name: request[name] for name in OPTIONS})
+    if len(dataset.data.index) == 0:
         raise GetFailure("no_data", "no_rows", [
             "stdata360: Data360 has no data for this request.",
-            "  The request is valid. Try other years in start(), or another key().",
+            "  Try other years in start() and end(), or change key() or filters().",
         ])
-    table = read_table(data)
-    widths = check_table(table)
-    write_table(path, table)
-    result = {"table_rows": str(table.rows), "table_columns": str(len(widths))}
-    for i, (name, width) in enumerate(zip(table.names, widths, strict=True), 1):
-        result[f"name_{i}"] = name
-        result[f"width_{i}"] = str(width)
-    return result
+    table = read_table(dataset.data)
+    columns = check_table(table, getattr(dataset, "structure", None))
+    write_table(path, columns)
+    result = {"table_rows": str(table.rows), "table_columns": str(len(columns)),
+              "text_measures": " ".join(c.name for c in columns if c.example)}
+    lines = []
+    for i, column in enumerate(columns, 1):
+        result[f"name_{i}"] = column.name
+        result[f"type_{i}"] = column.kind
+        if column.example:
+            example = column.example.replace("\r", "\\r").replace("\n", "\\n")
+            lines.append(f'  Note: {column.name} stayed text because "{example}" is not a safe number.')
+    return result, lines
 
 
 def main(argv: list[str]) -> None:
@@ -402,7 +549,8 @@ def main(argv: list[str]) -> None:
         result.update(failure=assessment.failure, warning=assessment.warning, note=assessment.note)
         if mode == "get" and not assessment.failure:
             try:
-                result.update(get_table(request, Path(data_file)))
+                fields, lines = get_table(request, Path(data_file))
+                result.update(fields)
             except GetFailure as error:
                 result["failure"] = error.failure
                 lines = error.lines

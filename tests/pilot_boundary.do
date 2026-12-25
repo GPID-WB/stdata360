@@ -24,14 +24,17 @@ if "`pilot_scenario'" == "unsafe_path" {
 }
 else if "`pilot_scenario'" == "bad_text" {
     pilot_state before
-    foreach name in agency dataflow key start {
+    foreach name in agency dataflow key filters start end {
         local agency WB.DEC
         local dataflow DF_WDI_POPULATION
         local key KEN.POP._T._T._T.PS.A
         local start 2015
+        local end 2020
+        local filters
+        if "`name'" == "filters" local key
         local `name' = "x" + char(233)
         pilot_capture `"`message'"' stdata360 get, agency(`agency') dataflow(`dataflow') ///
-            key(`key') start(`start') frame(rejected)
+            key(`key') filters(`filters') start(`start') end(`end') frame(rejected)
         assert r(rc) == 198
         pilot_assert_message `"`message'"' "the text in `name'() is not in UTF-8"
         pilot_assert_message `"`message'"' "Retype it or convert the do-file with unicode translate"
@@ -41,10 +44,12 @@ else {
     pilot_state before
     pilot_child `pilot_scenario'
     pilot_capture `"`message'"' stdata360 get, `request' frame(rejected)
-    if inlist("`pilot_scenario'", "too_many", "wrong_width", "numeric", "wrong_name") {
+    if inlist("`pilot_scenario'", "too_many", "wrong_width", "numeric", "wrong_name", "wrong_float", "wrong_year") {
         assert r(rc) == 8367
         local reason_too_many "maxvar"
         local reason_wrong_width "column 1 has type str4, expected str3"
+        local reason_wrong_float "column 3 has type float, expected double"
+        local reason_wrong_year "column 2 has type double, expected int"
         local reason_numeric "column 1 has type long, expected str3"
         local reason_wrong_name "column 1 is named other, expected v1"
         pilot_assert_message `"`message'"' "`reason_`pilot_scenario''"

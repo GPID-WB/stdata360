@@ -2,7 +2,7 @@
 // Started by tests/run_pilot_checks.py --case get-offline or get-preserve, which sets the
 // pilot_* locals, the throwaway install folder and the tested Python for this
 // session only. Not meant to be run by hand. No scenario uses the network.
-//   main     a made-up text table becomes a frame that mirrors it; edge cases
+//   main     a made-up table becomes a frame that mirrors it; edge cases
 //   errors   each planned failure and unexpected errors, run once with no
 //            data in memory and once with data and a second frame
 //   compare  the comparison with a reference rejects each kind of difference
@@ -12,7 +12,7 @@ assert inlist("`pilot_scenario'", "main", "errors", "errors_data", "compare")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
-local expected_command "0.4.0"
+local expected_command "0.5.0"
 local expected_pyxcore "0.9.0"
 local expected_endpoint "https://idpms-qa.worldbank.org/disseminate/sdmx"
 local code_syntax 198
@@ -99,7 +99,7 @@ def _pilot_save_references():
 
 def _pilot_compare():
     request = {name: Macro.getLocal("request_" + name)
-               for name in ("endpoint", "agency", "dataflow", "key", "start")}
+               for name in ("endpoint", "agency", "dataflow", "key", "filters", "start", "end")}
     environment = {"source": "another Python"} if Macro.getLocal("environment") else None
     Macro.setLocal("code", pilot_stubs.comparison_code(
         "pilot_compared", Macro.getLocal("reference"), request, environment))
@@ -155,9 +155,10 @@ program define pilot_compare, rclass
     pilot_capture `"`file'"' stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) ///
         key(`key') start(2015) frame(pilot_compared)
     if r(rc) != 0 pilot_fail get_failed_in_`scenario'
-    foreach name in endpoint agency dataflow key start {
+    foreach name in endpoint agency dataflow key filters start end {
         local request_`name' `"`r(`name')'"'
     }
+    pilot_numbers pilot_compared
     python: import __main__; __main__._pilot_compare()
     frame drop pilot_compared
     return local code "`code'"
@@ -181,7 +182,7 @@ if "`pilot_scenario'" == "main" {
     // Happy path. The request, the counts and the versions come back in r().
     pilot_get text `"`message'"' , `kenya' frame(made_up)
     assert r(rc) == 0
-    foreach name in frame N k agency dataflow key start endpoint pyxcore_version ///
+    foreach name in frame N k agency dataflow key filters start end text_measures endpoint pyxcore_version ///
         python_version version {
         local got_`name' `"`r(`name')'"'
     }
@@ -193,19 +194,23 @@ if "`pilot_scenario'" == "main" {
     assert "`got_dataflow'" == "DF_WDI_POPULATION"
     assert "`got_key'" == "KEN.POP._T._T._T.PS.A"
     assert "`got_start'" == "2015"
+    assert "`got_end'`got_filters'`got_text_measures'" == ""
     assert "`got_endpoint'" == "`expected_endpoint'"
     assert "`got_pyxcore_version'" == "`expected_pyxcore'"
     assert "`got_python_version'" == "`python_version'"
     assert "`got_version'" == "`expected_command'"
     python: pilot_stubs.last_call().assert_request("https://idpms-qa.worldbank.org/disseminate/sdmx", "WB.DEC", "DF_WDI_POPULATION", "KEN.POP._T._T._T.PS.A", "2015")
     python: pilot_stubs.last_call().assert_calls(clients=1, requests=1, closed=1)
+    pilot_numbers made_up
     python: pilot_stubs.assert_frame_matches("made_up", "text")
     frame made_up {
         assert c(filename) == "" & c(changed) == 1
         assert "`:sortedby'" == "" & "`:data label'" == ""
         foreach var of varlist _all {
             assert "`:variable label `var''" == ""
-            assert "`:format `var''" == "%9s"
+            if inlist("`var'", "REF_AREA", "OBS_STATUS") assert "`:format `var''" == "%9s"
+            if "`var'" == "TIME_PERIOD" assert "`:format `var''" == "%8.0g"
+            if "`var'" == "OBS_VALUE" assert "`:format `var''" == "%16.0g"
         }
     }
     pilot_assert_message `"`message'"' "frame made_up created, 3 rows and 4 columns"
@@ -221,11 +226,28 @@ if "`pilot_scenario'" == "main" {
     local shape_longest_text "1 2"
     local shape_tricky_text "12 2"
     local shape_categories "2 3"
-    foreach scenario in accents empty_cell longest_text tricky_text categories {
+    local shape_number_column "2 2"
+    local shape_missing_cell "2 2"
+    local shape_numbers "4 13"
+    local shape_notes "4 4"
+    local shape_swapped_names "2 2"
+    foreach scenario in accents empty_cell longest_text tricky_text categories ///
+        number_column missing_cell numbers notes swapped_names {
         local frame `scenario'
         pilot_get `scenario' `"`message'"' , `kenya' frame(`frame')
         assert r(rc) == 0
         assert "`r(N)' `r(k)'" == "`shape_`scenario''"
+        if "`scenario'" == "notes" {
+            assert "`r(text_measures)'" == "OBS_VALUE SECOND"
+            pilot_assert_message `"`message'"' `"OBS_VALUE stayed text because "<0.1" is not a safe number."'
+            pilot_assert_message `"`message'"' `"SECOND stayed text because "{bf:bad}" is not a safe number."'
+            assert strpos(fileread(`"`message'"'), "n/a") == 0
+        }
+        else {
+            assert "`r(text_measures)'" == ""
+            assert strpos(fileread(`"`message'"'), "stayed text") == 0
+        }
+        pilot_numbers `frame'
         python: import __main__; __main__._pilot_assert_frame()
         frame drop `frame'
         if "`scenario'" == "longest_text" {
@@ -299,9 +321,16 @@ if "`pilot_scenario'" == "main" {
         capture noisily stdata360 get, `kenya' frame(`bad')
         assert _rc == `code_syntax'
     }
-    capture noisily stdata360 get, `kenya'
+    local flow agency(WB.DEC) dataflow(DF_WDI_POPULATION)
+    pilot_capture `"`message'"' stdata360 get, `flow'
+    assert r(rc) == `code_syntax'
+    pilot_assert_message `"`message'"' "specify key() or filters()"
+    pilot_capture `"`message'"' stdata360 get, `kenya' filters(REF_AREA=COL)
+    assert r(rc) == `code_syntax'
+    pilot_assert_message `"`message'"' "With both, Data360 ignores filters()"
+    capture noisily stdata360 get, `flow' key() filters()
     assert _rc == `code_syntax'
-    capture noisily stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) frame(no_start)
+    capture noisily stdata360 get, `kenya' frame(" __pilot ")
     assert _rc == `code_syntax'
     capture noisily stdata360 get, `kenya' frame(extra) replace
     assert _rc == `code_syntax'
@@ -312,6 +341,10 @@ if "`pilot_scenario'" == "main" {
     local too_long_value = "a" * 5001
     capture noisily stdata360 get, agency(`too_long_value') dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) frame(too_long_value)
     assert _rc == `code_syntax'
+    capture noisily stdata360 get, `flow' filters(REF_AREA=`too_long_value')
+    assert _rc == `code_syntax'
+    capture noisily stdata360 get, `kenya' end(`too_long_value')
+    assert _rc == `code_syntax'
     // The limit counts bytes: 2,501 accented letters take 5,002 bytes.
     local too_long_value = "é" * 2501
     capture noisily stdata360 get, agency(`too_long_value') dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) frame(too_long_value)
@@ -319,6 +352,78 @@ if "`pilot_scenario'" == "main" {
     pilot_capture `"`message'"' stdata360
     assert r(rc) == `code_syntax'
     pilot_assert_message `"`message'"' "stdata360: type stdata360 setup, stdata360 check or stdata360 get."
+    pilot_assert_state before
+
+    // The lowest free number is reused, including after a failed download.
+    pilot_get text `"`message'"' , `kenya'
+    assert r(rc) == 0 & "`r(frame)'" == "data360_1"
+    pilot_assert_message `"`message'"' "frame data360_1 created"
+    pilot_get text `"`message'"' , `flow' key(*) start() end() frame()
+    assert r(rc) == 0 & "`r(frame)'" == "data360_2"
+    assert "`r(key)'" == "*" & "`r(filters)'`r(start)'`r(end)'" == ""
+    python: pilot_stubs.last_call().assert_request("`expected_endpoint'", "WB.DEC", "DF_WDI_POPULATION", "*", None)
+    frame drop data360_2
+    frame create data360_3
+    frame data360_3: set obs 1
+    frame data360_3: generate long keep_me = 123
+    pilot_state occupied
+    pilot_get service_unavailable `"`message'"' , `kenya'
+    assert r(rc) == `code_download_failed'
+    pilot_assert_state occupied
+    pilot_get text `"`message'"' , `flow' filters("refAreaCode = KEN COL, SEX=F") end(2020)
+    assert r(rc) == 0 & "`r(frame)'" == "data360_2"
+    assert "`r(filters)'" == "refAreaCode = KEN COL, SEX=F"
+    assert "`r(key)'`r(start)'" == "" & "`r(end)'" == "2020"
+    python: pilot_stubs.last_call().assert_request("`expected_endpoint'", "WB.DEC", "DF_WDI_POPULATION", None, None, {"refAreaCode": ["KEN", "COL"], "SEX": ["F"]}, "2020")
+    pilot_assert_message `"`message'"' "frame data360_2 created"
+    frame drop data360_2
+    pilot_assert_state occupied
+    pilot_get text `"`message'"' , `flow' key() filters(REF_AREA=KEN ///
+        COL, SEX=F) start(2015) end(2020) frame(" chosen ")
+    assert r(rc) == 0 & "`r(frame)'" == "chosen"
+    assert "`r(key)'" == "" & "`r(start)' `r(end)'" == "2015 2020"
+    assert stritrim("`r(filters)'") == "REF_AREA=KEN COL, SEX=F"
+    python: pilot_stubs.last_call().assert_request("`expected_endpoint'", "WB.DEC", "DF_WDI_POPULATION", None, "2015", {"REF_AREA": ["KEN", "COL"], "SEX": ["F"]}, "2020")
+    frame drop chosen
+    pilot_get text `"`message'"' , `flow' key(KEN.POP._T._T._T.PS.A) frame(no_start)
+    assert r(rc) == 0 & "`r(frame)'" == "no_start"
+    python: pilot_stubs.last_call().assert_request("`expected_endpoint'", "WB.DEC", "DF_WDI_POPULATION", "KEN.POP._T._T._T.PS.A", None)
+    frame drop no_start
+    pilot_assert_state occupied
+    frame drop data360_1
+    frame drop data360_3
+    pilot_assert_state before
+
+    // A column without codes cannot be checked, so a forgotten = stops too.
+    foreach bad in "REF_AREA=KEN ABSENT=World Bank" "ABSENT=a, REF_AREA KEN" {
+        pilot_get text `"`message'"' , `flow' filters(`bad')
+        assert r(rc) == `code_request_refused'
+        pilot_assert_message `"`message'"' "ABSENT has no list of codes in dataset DF_WDI_POPULATION"
+        pilot_assert_state before
+    }
+
+    // Invalid filters must stop before the client is even created.
+    foreach bad in ", ," "stray AREA=A" "AREA=" "AREA=A AREA=B" "AREA==A" ///
+        "AREA=ne:BAD" `"AREA="A""' {
+        pilot_get bad_filters `"`message'"' , `flow' filters(`macval(bad)')
+        assert r(rc) == `code_request_refused'
+        pilot_assert_message `"`message'"' "Example: filters(AREA=A B, GROUP=C)"
+        python: pilot_stubs.last_call().assert_calls(clients=0, requests=0, closed=0)
+        pilot_assert_state before
+    }
+
+    // Fill remaining slots. No ticket means even a child launch fails this test.
+    forvalues i = 3/100 {
+        frame create filler`i'
+    }
+    pilot_state full
+    pilot_capture `"`message'"' stdata360 get, `kenya'
+    assert r(rc) == `code_transfer_failed'
+    pilot_assert_message `"`message'"' "Stata has no room for another frame. Nothing was downloaded."
+    pilot_assert_state full
+    forvalues i = 3/100 {
+        frame drop filler`i'
+    }
     pilot_assert_state before
 
     // In Stata's own markup (SMCL), the commands to type are marked, and the
@@ -362,8 +467,10 @@ if "`pilot_scenario'" == "main" {
 
 // ---- errors: nothing is left behind, and each failure has its own code -------
 if inlist("`pilot_scenario'", "errors", "errors_data") {
-    local phrase_number_column "is not text"
-    local phrase_missing_cell "missing cell"
+    local phrase_numeric_code "Column UNIT_MULT contains numeric codes"
+    local phrase_unknown_number "Number column OTHER has no definition"
+    local phrase_unsafe_number "Stata cannot store 9007199254740993 exactly as a double"
+    local phrase_no_structure "no usable column definitions"
     local phrase_too_long "2046 bytes"
     local phrase_invalid_name "not a valid Stata variable name"
     local phrase_repeated_name "more than once"
@@ -386,9 +493,9 @@ if inlist("`pilot_scenario'", "errors", "errors_data") {
     }
 
     local phrase_unknown_code "REF_AREA has no code XXX in dataset DF_WDI_POPULATION."
-    local phrase_refused_key "Check agency(), dataflow(), key() and start()."
+    local phrase_refused_key "Check agency(), dataflow(), key() or filters(), start() and end()."
     local phrase_not_found "Data360 has no dataset DF_WDI_POPULATION in agency WB.DEC."
-    local phrase_bad_request "The service did not accept the request. Check key() and start()."
+    local phrase_bad_request "The service did not accept the request. Check key() or filters(), start() and end()."
     foreach scenario in unknown_code refused_key not_found bad_request {
         pilot_get_fails, scenario(`scenario') code(`code_request_refused') file(`"`message'"')
         pilot_assert_message `"`message'"' "the request has a mistake, so nothing was downloaded."
@@ -400,7 +507,7 @@ if inlist("`pilot_scenario'", "errors", "errors_data") {
     }
     pilot_get_fails, scenario(no_rows) code(`code_no_data') file(`"`message'"')
     pilot_assert_message `"`message'"' "Data360 has no data for this request."
-    pilot_assert_message `"`message'"' "The request is valid. Try other years in start(), or another key()."
+    pilot_assert_message `"`message'"' "Try other years in start() and end(), or change key() or filters()."
 
     local status_forbidden 403
     local status_service_unavailable 503
@@ -412,7 +519,8 @@ if inlist("`pilot_scenario'", "errors", "errors_data") {
     pilot_assert_message `"`message'"' "py-xcore said: Service unavailable: stand-in outage"
 
     // A table that cannot be copied exactly: transfer_failed, no frame made.
-    foreach scenario in number_column missing_cell too_long invalid_name repeated_name ///
+    foreach scenario in numeric_code unknown_number unsafe_number no_structure ///
+        too_long invalid_name repeated_name ///
         nul_cell reserved_name row_labels {
         pilot_get_fails, scenario(`scenario') code(`code_transfer_failed') file(`"`message'"')
         pilot_assert_message `"`message'"' "`phrase_`scenario''"
@@ -462,7 +570,13 @@ assert "`r(code)'" == ""
 // A value that differs only beyond what Stata can store as a number.
 assert real("123.0000000000000001") == real("123")
 pilot_compare, scenario(fixture_beyond_double) reference(`"`base'"') file(`"`message'"')
-assert "`r(code)'" == "different_cell"
+assert "`r(code)'" == ""
+
+// A change of one representable step, or a value lost altogether.
+foreach scenario in fixture_changed fixture_gap {
+    pilot_compare, scenario(`scenario') reference(`"`base'"') file(`"`message'"')
+    assert "`r(code)'" == "different_cell"
+}
 
 pilot_compare, scenario(fixture_missing_row) reference(`"`base'"') file(`"`message'"')
 assert "`r(code)'" == "different_row_count"

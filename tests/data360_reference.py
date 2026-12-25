@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import re
 import sys
 from argparse import ArgumentParser
@@ -31,10 +32,24 @@ KEY = ".".join(SERIES.values())
 FIRST_YEAR = 2015
 MAX_REFERENCE_AGE = timedelta(hours=1)
 REQUEST = {"endpoint": ENDPOINT, "agency": AGENCY, "flow": FLOW, "key": KEY,
-           "start_year": FIRST_YEAR}
+           "filters": None, "start_period": str(FIRST_YEAR), "end_period": None}
+BY_NAME = {**REQUEST, "key": None, "filters": {k: [v] for k, v in SERIES.items()}}
+CASES = {
+    "kenya": REQUEST,
+    "named": BY_NAME,
+    "range": {**BY_NAME, "end_period": "2020"},
+    "rice": {**REQUEST, "agency": "TN1", "flow": "MILLED_RICE", "key": "*",
+             "start_period": None},
+}
+
+
 Rows = list[tuple[str, str]]
-# The complete table: column names, then rows of exact text. None marks a missing cell.
-Table = tuple[list[str], list[list[str | None]]]
+# The complete table: column names, then raw values in source order. None marks a missing cell.
+Table = tuple[list[str], list[list[str | int | float | None]]]
+
+
+def case_path(path: Path, case: str) -> Path:
+    return path if case == "kenya" else path.with_name(f"{path.stem}-{case}.csv")
 
 
 class SeriesValidationError(ValueError):
@@ -66,12 +81,14 @@ def validate_rows(rows: Rows) -> Rows:
     return ordered
 
 
-def download(client: Any) -> Any:
+def download(client: Any, request: dict[str, Any] = REQUEST) -> Any:
     """Use the supplied client for one data request and return the library's table."""
     try:
-        if not any(flow.id == FLOW for flow in client.get_dataflows(AGENCY)):
-            raise ValueError(f"{FLOW} missing from {AGENCY} dataflows")
-        return client.get_data(AGENCY, FLOW, key=KEY, start_period=str(FIRST_YEAR)).data
+        agency, flow = request["agency"], request["flow"]
+        if not any(item.id == flow for item in client.get_dataflows(agency)):
+            raise ValueError(f"{flow} missing from {agency} dataflows")
+        options = {k: request[k] for k in ("key", "filters", "start_period", "end_period")}
+        return client.get_data(agency, flow, **options).data
     finally:
         client.close()
 
@@ -92,7 +109,7 @@ def retrieve(client: Any) -> Rows:
     return series_rows(download(client))
 
 
-def table_text(data: Any) -> Table:
+def raw_table(data: Any) -> Table:
     """Copy the library's complete table, in its own order, without converting any cell."""
     columns = list(data.columns)
     cells = []
@@ -103,9 +120,9 @@ def table_text(data: Any) -> Table:
             for value, missing in zip(column.tolist(), column.isna().tolist(), strict=True)
         ]
         for row, value in enumerate(values, 1):
-            if not isinstance(value, str | None):
+            if isinstance(value, bool) or not isinstance(value, str | int | float | None):
                 raise SeriesValidationError(
-                    "non_text_cell", f"Row {row}, column {name} is not text"
+                    "unsupported_cell", f"Row {row}, column {name} has an unsupported type"
                 )
         cells.append(values)
     return columns, [list(row) for row in zip(*cells, strict=True)]
@@ -149,14 +166,21 @@ def _check_reference_output(path: Path) -> Path:
 
 
 def save_reference(
-    path: Path, rows: Rows, environment: dict[str, str], table: Table | None = None
+    path: Path, rows: Rows, environment: dict[str, str], table: Table | None = None,
+    *, case: str = "kenya", types: list[str] | None = None,
 ) -> None:
     """Save the series, the complete table when given, and the record that binds them."""
     retrieved_at = datetime.now(timezone.utc)
     manifest = _check_reference_output(path)
-    write_rows(path, rows)
+    if case == "rice":
+        if table is None:
+            raise ValueError("The rice reference needs a complete table")
+        with path.open("x", encoding="utf-8", newline="") as stream:
+            csv.writer(stream).writerows([table[0], *table[1]])
+    else:
+        write_rows(path, rows)
     record = {
-        "request": REQUEST,
+        "request": CASES[case],
         "environment": environment,
         "retrieved_at": retrieved_at.isoformat(),
         "csv_sha256": sha256(path.read_bytes()).hexdigest(),
@@ -164,7 +188,12 @@ def save_reference(
     if table is not None:
         columns, table_rows = table
         with table_path(path).open("x", encoding="utf-8") as stream:
-            json.dump({"columns": columns, "rows": table_rows}, stream)
+            # Arrow null and floating NaN are distinct, as are null and "".
+            cells = [[{"nan": True} if isinstance(v, float) and math.isnan(v) else v
+                      for v in row] for row in table_rows]
+            json.dump({"columns": columns, "rows": cells,
+                       "types": types if types is not None else ["string"] * len(columns)},
+                      stream, allow_nan=False)
         record["table_sha256"] = sha256(table_path(path).read_bytes()).hexdigest()
     with manifest.open("x", encoding="utf-8") as stream:
         json.dump(record, stream, indent=2)
@@ -186,10 +215,11 @@ def recorded_request(path: Path) -> dict[str, Any]:
 
 
 def _checked_content(
-    path: Path, environment: dict[str, str], content_path: Path, checksum: str, label: str
+    path: Path, environment: dict[str, str], content_path: Path, checksum: str, label: str,
+    case: str = "kenya",
 ) -> bytes:
     record = _read_record(path)
-    if record.get("request") != REQUEST:
+    if record.get("request") != CASES[case]:
         raise SeriesValidationError(
             "different_request", "Reference request does not match the Data360 query"
         )
@@ -222,11 +252,20 @@ def load_reference(path: Path, environment: dict[str, str]) -> Rows:
     return validate_rows([(year, population) for year, population in reader])
 
 
-def load_table(path: Path, environment: dict[str, str]) -> Table:
-    """Load the complete table saved beside the reference CSV at `path`."""
-    content = _checked_content(path, environment, table_path(path), "table_sha256", "table")
+def load_typed_table(path: Path, environment: dict[str, str], case: str) -> tuple[Table, list[str]]:
+    """Check both files against the record for this particular request."""
+    _checked_content(path, environment, path, "csv_sha256", "CSV", case)
+    content = _checked_content(path, environment, table_path(path), "table_sha256", "table", case)
     table = json.loads(content)
-    return table["columns"], table["rows"]
+    columns, types = table["columns"], table["types"]
+    if len(columns) != len(types) or any(len(row) != len(columns) for row in table["rows"]):
+        raise SeriesValidationError("invalid_record", "Inconsistent reference table dimensions")
+    rows = [[math.nan if v == {"nan": True} else v for v in row] for row in table["rows"]]
+    return (columns, rows), types
+
+
+def load_table(path: Path, environment: dict[str, str]) -> Table:
+    return load_typed_table(path, environment, "kenya")[0]
 
 
 def compare_rows(reference: Rows, retrieved: Rows) -> None:
@@ -241,7 +280,7 @@ def compare_rows(reference: Rows, retrieved: Rows) -> None:
 
 
 def compare_tables(reference: Table, retrieved: Table) -> None:
-    """Compare two complete tables as exact text, with no rounding or conversion."""
+    """Compare complete tables in order, with no rounding or conversion."""
     (columns, rows), (actual_columns, actual_rows) = reference, retrieved
     columns, actual_columns = list(columns), list(actual_columns)
     if columns != actual_columns:
@@ -270,16 +309,26 @@ def main() -> None:
     parser.add_argument("output", type=Path,
                         help="New reference CSV, in a new folder of its own outside the "
                              "repository and outside the pilot run folder")
-    output = parser.parse_args().output
+    parser.add_argument("--pilot", action="store_true", help="Also save named, bounded and rice queries")
+    args = parser.parse_args()
+    output = args.output
+    cases = list(CASES) if args.pilot else ["kenya"]
     try:
-        _check_reference_output(output)
+        for case in cases:
+            _check_reference_output(case_path(output, case))
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
     from py_xcore import XcoreClient
 
-    data = download(XcoreClient(ENDPOINT))
-    save_reference(output, series_rows(data), client_identity(), table_text(data))
+    for case in cases:
+        request = CASES[case]
+        data = download(XcoreClient(request["endpoint"]), request)
+        rows = [] if case == "rice" else series_rows(data)
+        if case == "range" and rows[-1][0] != "2020":
+            raise ValueError("The Kenya range must include exactly 2015 through 2020")
+        save_reference(case_path(output, case), rows, client_identity(), raw_table(data),
+                       case=case, types=list(map(str, data.dtypes)))
 
 
 if __name__ == "__main__":

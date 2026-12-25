@@ -1,11 +1,12 @@
-*! version 0.4.0  23dec2026
+*! version 0.5.0  24dec2026
 // stdata360: download World Bank Data360 data into Stata (pilot).
 //
 // Only the Python library py-xcore contacts Data360. This file owns the
 // command's options, the setup messages and the return codes. It never
 // changes the user's permanent Python setting. stdata360 setup (Mac) installs
 // a private Python with py-xcore into stdata360's own folder and nowhere else;
-// check and get run Python as a separate program.
+// check and get run Python as a separate program. For get, Python checks
+// codes and numbers. Stata checks the copy before naming the new frame.
 //
 // Layout of this file:
 //   1. stdata360               the command: sends each subcommand to its program
@@ -57,7 +58,7 @@ program define stdata360_settings, rclass
     // *! line of stdata360.sthlp and in the description in stdata360.pkg.
     // A unit test checks all four. Change it whenever either this file or
     // stdata360_handoff.py changes: the setup check compares only the number.
-    return local version "0.4.0"
+    return local version "0.5.0"
     // Placeholder: installable Python release. The tested py-xcore for now:
     // release 0.9.0, installed from its release-tag zip. An install from the
     // zip records the zip's address; an install from git records the commit.
@@ -213,16 +214,18 @@ program define stdata360_result, rclass
     args fh mode
     local required status failure python_version pyxcore_version pyxcore_commit pyxcore_url warning note
     local keys `required'
-    if "`mode'" == "get" local keys `keys' table_rows table_columns
+    if "`mode'" == "get" local keys `keys' table_rows table_columns text_measures
+    local fields 0
     file read `fh' line
     while !r(eof) {
         mata: st_local("field", substr(st_local("line"),1,strpos(st_local("line"),"=")-1))
         mata: st_local("value", substr(st_local("line"),strpos(st_local("line"),"=")+1,.))
         mata: st_local("valid", strofreal(strpos(st_local("line"),"=")>1 & regexm(st_local("field"),"^[a-z_]+[0-9]*$") & strlen(st_local("field"))<=20))
         if !`valid' exit 198
-        if !strpos(" `keys' ", " `field' ") & !("`mode'"=="get" & regexm("`field'", "^(name|width)_[1-9][0-9]*$")) exit 198
+        if !strpos(" `keys' ", " `field' ") & !("`mode'"=="get" & regexm("`field'", "^(name|type)_[1-9][0-9]*$")) exit 198
         if "`seen_`field''" != "" exit 198
         local seen_`field' 1
+        local ++fields
         local x_`field' : copy local value
         file read `fh' line
     }
@@ -241,16 +244,30 @@ program define stdata360_result, rclass
             if !`valid' exit 198
         }
         if `x_table_columns' > 32767 exit 198
+        if "`seen_text_measures'" == "" exit 198
+        if `fields' != `: word count `keys'' + 2 * `x_table_columns' exit 198
         forvalues i = 1/`x_table_columns' {
-            mata: st_local("valid", strofreal(regexm(st_local("x_name_`i'"),"^[a-zA-Z_][a-zA-Z_0-9]*$") & strlen(st_local("x_name_`i'"))<=32 & regexm(st_local("x_width_`i'"),"^[1-9][0-9]*$")))
+            mata: st_local("valid", strofreal(regexm(st_local("x_name_`i'"),"^[a-zA-Z_][a-zA-Z_0-9]*$") & strlen(st_local("x_name_`i'"))<=32))
             if !`valid' exit 198
-            if `x_width_`i'' > 2045 exit 198
+            mata: st_local("valid", strofreal(regexm(st_local("x_type_`i'"),"^(str[1-9][0-9]*|int|float|double)$")))
+            if !`valid' exit 198
+            local type `x_type_`i''
+            if substr("`type'", 1, 3) == "str" {
+                if real(substr("`type'", 4, .)) > 2045 exit 198
+                // Rebuild the list in table order, using only checked names.
+                mata: st_local("listed", strofreal(strpos(" "+st_local("x_text_measures")+" ", " "+st_local("x_name_`i'")+" ")>0))
+                if `listed' local measures `measures' `x_name_`i''
+            }
             local names `names' `x_name_`i''
-            local widths `widths' `x_width_`i''
+            local types `types' `type'
         }
+        local unique : list uniq names
+        mata: st_local("valid", strofreal(st_local("unique")==st_local("names") & st_local("measures")==st_local("x_text_measures")))
+        if !`valid' exit 198
         return local names : copy local names
-        return local widths : copy local widths
+        return local types : copy local types
     }
+    else if `fields' != `: word count `required'' exit 198
     foreach field of local keys {
         return local `field' : copy local x_`field'
     }
@@ -764,20 +781,32 @@ program define stdata360_guidance_easiest
 end
 
 * ---- 7. stdata360 get --------------------------------------------------------
-// Downloads one table through py-xcore and copies it into a new frame.
-// Check the request before starting Python. Keep the user's frame untouched.
+// Select by key or by name. Reserve a temporary frame before the download.
+// Check every column there so a failed copy leaves the user's frames alone.
 
 program define stdata360_get, rclass
     version 16
     // Every syntax error gives code 198, as the help file says.
-    capture noisily syntax , agency(string) dataflow(string) key(string) ///
-        start(string) frame(string)
+    capture noisily syntax , agency(string) dataflow(string) [key(string) ///
+        filters(string) start(string) end(string) frame(string)]
     if _rc == 1 exit 1
     if _rc exit 198
 
+    // With both, the service silently ignores the filters.
+    local has_key : length local key
+    local has_filters : length local filters
+    if `has_key' & `has_filters' {
+        display as error "stdata360: choose either key() or filters(). With both, Data360 ignores filters()."
+        exit 198
+    }
+    if !`has_key' & !`has_filters' {
+        display as error "stdata360: specify key() or filters() to choose the data to download."
+        exit 198
+    }
+
     // Stata's syntax command adds spaces inside very long unquoted values, so
     // such values would not reach py-xcore unchanged. Refuse them.
-    foreach option in agency dataflow key start {
+    foreach option in agency dataflow key filters start end {
         mata: st_local("invalid", strofreal(ustrinvalidcnt(st_local("`option'"))))
         if `invalid' {
             display as error "stdata360: the text in `option'() is not in UTF-8."
@@ -793,7 +822,20 @@ program define stdata360_get, rclass
         }
     }
 
-    // 1. One valid name, of a frame that does not exist yet.
+    // Reuse a free number. Only 110 means that a name is taken.
+    mata: st_local("frame", strtrim(st_local("frame")))
+    local length : length local frame
+    if !`length' {
+        local number 0
+        local rc 110
+        while `rc' == 110 {
+            local ++number
+            local frame data360_`number'
+            capture confirm new frame `frame'
+            local rc = _rc
+        }
+        if `rc' exit `rc'
+    }
     capture confirm new frame `macval(frame)'
     if _rc == 1 exit 1
     if _rc == 110 {
@@ -814,6 +856,16 @@ program define stdata360_get, rclass
         exit 198
     }
 
+    // A free name does not guarantee room. Stata drops this frame on error or Break.
+    tempname copy_frame
+    capture frame create `copy_frame'
+    if _rc == 1 exit 1
+    if _rc == 123 {
+        display as error "stdata360: Stata has no room for another frame. Nothing was downloaded."
+        stdata360_fail transfer_failed
+    }
+    if _rc stdata360_copy_failed
+
     stdata360_settings
     local version "`r(version)'"
     local endpoint "`r(endpoint)'"
@@ -828,7 +880,7 @@ program define stdata360_get, rclass
         capture mata: st_local("out", strofreal(fopen(st_local("request"), "w")))
         if _rc stdata360_program_failed
         capture {
-            foreach name in tested_python tested_pyxcore_version tested_pyxcore_commit tested_pyxcore_archive endpoint agency dataflow key start {
+            foreach name in tested_python tested_pyxcore_version tested_pyxcore_commit tested_pyxcore_archive endpoint agency dataflow key filters start end {
                 mata: fwrite(strtoreal(st_local("out")), "`name'"+char(0)+st_local("`name'")+char(0))
             }
         }
@@ -843,7 +895,7 @@ program define stdata360_get, rclass
     capture {
         file open `fh' using "`result'", read text
         stdata360_result `fh' get
-        foreach field in failure python_version pyxcore_version table_rows table_columns names widths {
+        foreach field in failure python_version pyxcore_version table_rows table_columns names types text_measures {
             mata: st_local("`field'", st_global("r(`field')"))
         }
         file close `fh'
@@ -859,10 +911,23 @@ program define stdata360_get, rclass
         stdata360_error `failure' "`message'" "`python_exec'" `started'
     }
 
-    // Stata drops the temporary frame on any failure or Break.
-    tempname copy_frame
+    // Read notes before publishing. Display them only after a successful copy.
+    capture {
+        file open `fh' using "`message'", read text
+        local count 0
+        foreach name of local text_measures {
+            local ++count
+            file read `fh' note`count'
+            if r(eof) exit 198
+        }
+        file read `fh' extra
+        if !r(eof) exit 198
+        file close `fh'
+    }
+    if _rc == 1 exit 1
+    if _rc stdata360_program_failed "`log'"
+
     capture noisily {
-        frame create `copy_frame'
         frame `copy_frame' {
             quietly append using "`data'"
             local rows = _N
@@ -873,18 +938,19 @@ program define stdata360_get, rclass
                 exit 8367
             }
             forvalues i = 1/`columns' {
-                local width : word `i' of `widths'
+                local expected : word `i' of `types'
                 mata: st_local("column", st_varname(`i'))
                 if "`column'" != "v`i'" {
                     display as error "stdata360: column `i' is named `column', expected v`i'."
                     exit 8367
                 }
                 local type : type v`i'
-                if "`type'" != "str`width'" {
-                    display as error "stdata360: column `i' has type `type', expected str`width'."
+                if "`type'" != "`expected'" {
+                    display as error "stdata360: column `i' has type `type', expected `expected'."
                     exit 8367
                 }
-                if `width' < 9 format v`i' %9s
+                if "`type'" == "double" format v`i' %16.0g
+                if substr("`type'", 1, 3) == "str" & real(substr("`type'", 4, .)) < 9 format v`i' %9s
             }
             // Rename together, since a real name can also be v1, v2, ...
             rename (v1-v`columns') (`names')
@@ -896,6 +962,9 @@ program define stdata360_get, rclass
     nobreak {
         capture noisily frame rename `copy_frame' `frame'
         if _rc stdata360_copy_failed
+        forvalues i = 1/`count' {
+            mata: printf("%s\n", st_local("note`i'"))
+        }
         local look "list in 1/`=min(5, `rows')'"
         local rows_word = cond(`rows' == 1, "row", "rows")
         local columns_word = cond(`columns' == 1, "column", "columns")
@@ -907,7 +976,10 @@ program define stdata360_get, rclass
         return local python_version : copy local python_version
         return local pyxcore_version : copy local pyxcore_version
         return local endpoint "`endpoint'"
+        return local text_measures : copy local text_measures
+        return local end : copy local end
         return local start : copy local start
+        return local filters : copy local filters
         return local key : copy local key
         return local dataflow : copy local dataflow
         return local agency : copy local agency

@@ -1,6 +1,7 @@
 """Offline tests for the reference query and validation."""
 
 import json
+import math
 import unittest
 from collections.abc import Callable
 from contextlib import redirect_stderr
@@ -30,7 +31,10 @@ class FixtureClient:
             raise AssertionError(f"Unexpected dataflow agency: {agency!r}")
         return [SimpleNamespace(id="DF_WDI_POPULATION")]
 
-    def get_data(self, agency: str, flow: str, *, key: str, start_period: str) -> SimpleNamespace:
+    def get_data(self, agency: str, flow: str, *, key: str, start_period: str,
+                 filters: dict | None, end_period: str | None) -> SimpleNamespace:
+        if filters is not None or end_period is not None:
+            raise AssertionError("Unexpected filters or end period")
         request = (agency, flow, key, start_period)
         if request != ("WB.DEC", "DF_WDI_POPULATION", "KEN.POP._T._T._T.PS.A", "2015"):
             raise AssertionError(f"Unexpected population query: {request!r}")
@@ -94,13 +98,13 @@ class ReferenceTests(unittest.TestCase):
             agency, flow = fetch.call_args.args
             received = {
                 "endpoint": endpoint, "agency": agency, "flow": flow,
-                "key": fetch.call_args.kwargs["key"],
-                "start_year": int(fetch.call_args.kwargs["start_period"]),
+                **fetch.call_args.kwargs,
             }
             self.assertEqual(received, {
                 "endpoint": "https://idpms-qa.worldbank.org/disseminate/sdmx",
                 "agency": "WB.DEC", "flow": "DF_WDI_POPULATION",
-                "key": "KEN.POP._T._T._T.PS.A", "start_year": 2015,
+                "key": "KEN.POP._T._T._T.PS.A", "start_period": "2015",
+                "filters": None, "end_period": None,
             })
             saved = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
             self.assertEqual(saved["request"], received)
@@ -110,7 +114,8 @@ class ReferenceTests(unittest.TestCase):
             columns, rows = FIXTURE_TABLE
             self.assertEqual(
                 json.loads(table_file.read_text(encoding="utf-8")),
-                {"columns": columns, "rows": rows},
+                {"columns": columns, "rows": rows,
+                 "types": list(map(str, pd.DataFrame(client.records).dtypes))},
             )
             self.assertEqual(
                 path.read_text(encoding="utf-8").splitlines(),
@@ -118,6 +123,54 @@ class ReferenceTests(unittest.TestCase):
             )
             self.assertEqual(saved["csv_sha256"], sha256(path.read_bytes()).hexdigest())
             self.assertEqual(saved["table_sha256"], sha256(table_file.read_bytes()).hexdigest())
+
+    def test_each_pilot_record_matches_its_own_request_and_raw_types(self) -> None:
+        import pyarrow as pa
+        from unittest.mock import Mock
+
+        clients = [Mock() for _ in range(4)]
+        for client in clients:
+            client.get_dataflows.return_value = [SimpleNamespace(id=check.FLOW),
+                                                SimpleNamespace(id="MILLED_RICE")]
+            client.get_data.return_value.data = pd.DataFrame([
+                {**check.SERIES, "TIME_PERIOD": str(y), "OBS_VALUE": str(y * 10)}
+                for y in range(2015, 2021)])
+        clients[-1].get_data.return_value.data = pd.DataFrame({
+            "NOTE": ["", None, "source"],
+            "OBS_VALUE": pd.Series(pa.array([1.25, None, math.nan]), dtype=pd.ArrowDtype(pa.float64())),
+        })
+        with TemporaryDirectory() as directory:
+            base = Path(directory) / "reference.csv"
+            with (patch("sys.argv", ["data360_reference.py", "--pilot", str(base)]),
+                  patch("py_xcore.XcoreClient", side_effect=clients) as connect):
+                check.main()
+            for case, client, call in zip(("kenya", "named", "range", "rice"), clients,
+                                          connect.call_args_list, strict=True):
+                path = check.case_path(base, case)
+                args, options = client.get_data.call_args
+                self.assertEqual(check.recorded_request(path), {
+                    "endpoint": call.args[0], "agency": args[0], "flow": args[1], **options})
+                self.assertEqual(options["end_period"], "2020" if case == "range" else None)
+                self.assertEqual(options["start_period"], None if case == "rice" else "2015")
+                if case in ("named", "range"):
+                    self.assertEqual(options["filters"], {k: [v] for k, v in check.SERIES.items()})
+                    self.assertIsNone(options["key"])
+                elif case == "rice":
+                    self.assertEqual(args, ("TN1", "MILLED_RICE"))
+                    self.assertEqual(options["key"], "*")
+                    self.assertIsNone(options["filters"])
+                client.close.assert_called_once()
+                (_, rows), types = check.load_typed_table(path, check.client_identity(), case)
+                if case == "rice":
+                    self.assertEqual(types[1], "double[pyarrow]")
+                    self.assertEqual(rows[:2], [["", 1.25], [None, None]])
+                    self.assertTrue(math.isnan(rows[2][1]))
+                wrong = "range" if case == "named" else "named"
+                with self.assertRaisesRegex(ValueError, "request does not match"):
+                    check.load_typed_table(path, check.client_identity(), wrong)
+                path.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    check.load_typed_table(path, check.client_identity(), case)
 
     def test_retrieves_expected_query(self) -> None:
         self.assertEqual(check.retrieve(fixture_client("valid")), FIXTURE_ROWS)
@@ -166,7 +219,7 @@ class ReferenceTests(unittest.TestCase):
             original = json.loads(manifest_path.read_text(encoding="utf-8"))
             now = datetime.now(timezone.utc)
             cases = (
-                ({"request": {**check.REQUEST, "start_year": 2016}}, "request does not match"),
+                ({"request": {**check.REQUEST, "start_period": "2016"}}, "request does not match"),
                 ({"retrieved_at": "invalid"}, "Invalid reference retrieval time"),
                 ({"retrieved_at": (now - timedelta(hours=2)).isoformat()}, "stale"),
                 ({"retrieved_at": (now + timedelta(hours=1)).isoformat()}, "future"),
@@ -207,15 +260,17 @@ class CompleteTableTests(unittest.TestCase):
             "NOTE": pd.array(["", pd.NA], dtype="string"),
             "COMMENT": ["é", None],
         })
-        self.assertEqual(check.table_text(data), (
+        self.assertEqual(check.raw_table(data), (
             ["TIME_PERIOD", "OBS_VALUE", "NOTE", "COMMENT"],
             [["2016", "456.50", "", "é"], ["2015", "123.0000000000000001", None, None]],
         ))
-        self.assertEqual(check.table_text(data.iloc[:0]), (
+        self.assertEqual(check.raw_table(data.iloc[:0]), (
             ["TIME_PERIOD", "OBS_VALUE", "NOTE", "COMMENT"], [],
         ))
         data["OBS_VALUE"] = [456.5, 123.0]
-        message = self.assert_rejected("non_text_cell", check.table_text, data)
+        self.assertEqual([r[1] for r in check.raw_table(data)[1]], [456.5, 123.0])
+        data["OBS_VALUE"] = [True, False]
+        message = self.assert_rejected("unsupported_cell", check.raw_table, data)
         self.assertRegex(message, "Row 1.*OBS_VALUE")
 
     def test_complete_table_round_trip(self) -> None:

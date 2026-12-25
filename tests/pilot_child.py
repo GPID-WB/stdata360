@@ -17,6 +17,16 @@ SOURCES = {
 
 
 RESULT_EDITS = {
+    "bad_type": ("type_3=double", "type_3=long"),
+    "bad_width": ("type_1=str3", "type_1=str2046"),
+    "bad_measure": ("text_measures=", "text_measures=UNKNOWN"),
+    "numeric_measure": ("text_measures=", "text_measures=OBS_VALUE"),
+    "repeated_measure": ("text_measures=", "text_measures=REF_AREA REF_AREA"),
+    "unordered_measures": ("text_measures=", "text_measures=OBS_STATUS REF_AREA"),
+    "missing_note": ("text_measures=", "text_measures=REF_AREA"),
+    "extra_note": ("text_measures=", "text_measures=REF_AREA"),
+    "extra_column": ("type_1=", "type_9=str1\ntype_1="),
+    "repeated_column": ("name_2=TIME_PERIOD", "name_2=REF_AREA"),
     "bad_status": ("status=ok", "status=maybe"),
     "bad_failure": ("status=ok\nfailure=", "status=error\nfailure=unknown"),
     "unknown_key": ("status=ok", "status=ok\nextra=unexpected"),
@@ -87,8 +97,8 @@ def run(script, argv):
         if scenario in SOURCES:
             handoff.read_pyxcore_install = lambda: SOURCES[scenario]
         elif scenario not in RESULT_EDITS and scenario not in (
-                "check", "damaged", "short_row", "short_column", "no_result",
-                "wrong_width", "numeric", "wrong_name", "log_text"):
+                "check", "bad_filters", "damaged", "short_row", "short_column", "no_result",
+                "wrong_width", "numeric", "wrong_name", "wrong_float", "wrong_year", "log_text"):
             stub.reset(scenario)
         handoff.make_client = stub.factory
         try:
@@ -118,11 +128,25 @@ def run(script, argv):
             original, changed = RESULT_EDITS[scenario]
             assert text.count(original) == 1
             result.write_text(text.replace(original, changed), encoding="utf-8")
-        elif scenario in ("wrong_width", "numeric", "wrong_name"):
+            if original == "text_measures=":
+                # Supply the matching number of lines. A missing note must
+                # not mask a failure to reject a malformed list of names.
+                names = changed.partition("=")[2].split()
+                if scenario == "missing_note":
+                    names = []
+                elif scenario == "extra_note":
+                    names.append("EXTRA")
+                Path(argv[3]).write_text("".join(f"Note: {name} stayed text.\n" for name in names),
+                                         encoding="utf-8")
+        elif scenario in ("wrong_width", "numeric", "wrong_name", "wrong_float", "wrong_year"):
             import pandas as pd
             table = pd.read_stata(data)
             if scenario == "wrong_width":
                 table["v1"] = "wide"
+            elif scenario == "wrong_float":
+                table["v3"] = table["v3"].astype("float32")
+            elif scenario == "wrong_year":
+                table["v2"] = table["v2"].astype("float64")
             elif scenario == "numeric":
                 table["v1"] = pd.Series([1, 2, 3], dtype="int32")
             else:

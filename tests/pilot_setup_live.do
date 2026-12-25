@@ -84,7 +84,7 @@ if "`pilot_scenario'" == "use" {
     assert `"`r(execpath)'"' == `"`default_exec'"'
     pilot_assert_message `"`message'"' "frame kenya created"
     frame kenya {
-        confirm variable TIME_PERIOD OBS_VALUE
+        confirm numeric variable TIME_PERIOD OBS_VALUE
         assert _N == `rows'
     }
     pilot_capture `"`message'"' stdata360 check
