@@ -1,13 +1,15 @@
 # stdata360
 
-`stdata360` is a Stata package in development for downloading data from the World Bank's Data360 platform. It runs the Python library `py-xcore` in a separate program. Only `py-xcore` contacts Data360.
+`stdata360` is a Stata package for finding and downloading data from the World Bank's Data360 platform. It runs the Python library `py-xcore` in a separate program. Only `py-xcore` contacts Data360.
 
 ## What this pilot is
 
-This is pilot version 0.5.0, for colleagues to try. It is not a release. It has three commands:
+This is pilot version 0.6.0, for colleagues to try. It is not a release. It has five commands:
 
 - `stdata360 setup` (Mac only, for now) prepares a private Python with the tested `py-xcore`, in a folder of its own. After it, you never set up Python yourself.
 - `stdata360 check` reports the Stata version, the Python it ran, and the version of `py-xcore` (reusable Python code installed in that Python). It contacts no service.
+- `stdata360 datasets` lists datasets by agency.
+- `stdata360 describe` lists the columns in a dataset or the codes in one column.
 - `stdata360 get` downloads one table from Data360 into a new frame. A frame is a separate table in Stata memory. It sits beside the data you already have open and does not replace them.
 
 The pilot runs only with `py-xcore` 0.9.0 and only against the Data360 test service, `https://idpms-qa.worldbank.org/disseminate/sdmx`. A test service is a version of the service kept for trials. It is not the production service that the public uses. `stdata360 setup` installs only into its own folder, `~/.local/share/stdata360` (it also uses two short-lived files in Stata's temporary folder); `stdata360` never changes your permanent Python setting or your Terminal settings. You need access to the test service.
@@ -62,7 +64,7 @@ Then type in the same session:
 stdata360 check
 ```
 
-When the report of `stdata360 check` ends with "The setup is ready", you can download. You never need to type `python set exec`.
+When the report of `stdata360 check` ends with "The setup is ready", you can look up and download data. You never need to type `python set exec`.
 
 What `stdata360 setup` does:
 
@@ -77,7 +79,7 @@ What `stdata360 setup` does:
 - To use another folder, set the environment setting `STDATA360_HOME` to its full path (one that starts with `/`) before you start Stata. Use a folder for stdata360 only: setup deletes nothing it did not make, and stops if that folder holds a `python` or `cache` folder of yours.
 - To undo it, delete the folder `~/.local/share/stdata360`.
 
-`stdata360 check` and `stdata360 get` use the private Python when setup has completed it. Otherwise they use the Python that Stata is set to. Both run it as a separate program and leave Stata's own Python alone. They work even when Python is already running inside Stata, including in the Stata MCP, the Stata connection of VS Code and Positron.
+`stdata360 check`, `datasets`, `describe` and `get` use the private Python when setup has completed it. Otherwise they use the Python that Stata is set to. They run it as a separate program and leave Stata's own Python alone. They work even when Python is already running inside Stata, including in the Stata MCP, the Stata connection of VS Code and Positron.
 
 If Stata is already running the private Python itself, `stdata360 setup` stops with code 8370 to avoid rebuilding a Python in use. Restart Stata, then type `stdata360 setup`.
 
@@ -116,15 +118,48 @@ The Windows commands and paths in this file have not been run on Windows.
 
 ## Usage
 
-Choose Kenya's total population by name, yearly from 2015 through 2020. Data360 calls this dataset a dataflow.
+### Find and download Kenya's population
 
-``` stata
-stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) ///
-    filters(REF_AREA=KEN INDICATOR=POP SEX=_T AGE=_T URBANIZATION=_T UNIT_MEASURE=PS FREQ=A) ///
+Start with the agency code. In this example, the agency is `WB.DEC`.
+
+```stata
+stdata360 datasets, agency(WB.DEC)
+```
+
+Find `DF_WDI_POPULATION`, the code for *World Development Indicators (WDI) Population*. Data360 calls a dataset a dataflow. Click the code in Results to see its columns, or type the command.
+
+```stata
+stdata360 describe, agency(WB.DEC) dataflow(DF_WDI_POPULATION)
+```
+
+Click a column that has a code list, or give its name in `column()`. A click never starts a download. The two lists below show `POP` for Population and `KEN` for Kenya.
+
+```stata
+stdata360 describe, agency(WB.DEC) dataflow(DF_WDI_POPULATION) column(INDICATOR)
+stdata360 describe, agency(WB.DEC) dataflow(DF_WDI_POPULATION) column(REF_AREA)
+```
+
+The indicator list shows `POP` (Population) and `POP_PC` (Population growth).
+
+When the column listing prints a `get` command, copy it into a do-file (a file of Stata commands) and fill in each `<code>` from the code lists. For annual totals, use `_T` for sex, age and urbanization, `PS` for the unit, and `A` for yearly data. This example downloads 2015 through 2020.
+
+```stata
+stdata360 get, ///
+    agency(WB.DEC) ///
+    dataflow(DF_WDI_POPULATION) ///
+    filters( ///
+        REF_AREA=KEN ///
+        INDICATOR=POP ///
+        SEX=_T ///
+        AGE=_T ///
+        URBANIZATION=_T ///
+        UNIT_MEASURE=PS ///
+        FREQ=A ///
+    ) ///
     start(2015) end(2020)
 ```
 
-Use all seven names to pick one series. If you leave out a name, all available categories for that name come back. Write each name once, followed by `=` and one or more codes. Spaces or commas can separate the words. Match the dataset's names and codes exactly, including capital letters. Use plain codes without quotes or operators such as `ne:`. A wrong name in `filters()` brings up the available names. `filters()` accepts only columns that have a list of codes, because without a list nobody can check what was typed. For any other column, such as a source, download first and then use `keep if`. Use `start()` and `end()` for `TIME_PERIOD`.
+Use all seven names to pick one series. If you leave out a name, all available categories for that name come back. Write each name once, followed by `=` and one or more codes. Spaces or commas can separate the words. Match the dataset's names and codes exactly, including capital letters. Use plain codes without quotes or operators such as `ne:`. A wrong name in `filters()` brings up the available names. Look for `filters(): yes` in `describe`. A column needs an official list of codes, whatever its role. Use `start()` and `end()` for `TIME_PERIOD`. For a column without a code list, download first and then use `keep if`.
 
 The command picks the first free frame name from `data360_1`, `data360_2`, and so on. It shows the name and stores it in `r(frame)`. You stay in your current frame. The new frame has no file name and is marked as unsaved.
 
@@ -137,13 +172,43 @@ stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) ///
 
 To look at the result, type `frame kenya: list TIME_PERIOD OBS_VALUE in 1/5`, or move to the new frame with `frame change kenya`.
 
-Use `key(*)` to ask for the entire dataset. This can be a large download and the new frame may need a lot of memory.
+Use `key(*)` to ask for a whole dataset. Try it with milled rice. A whole dataset can be large and need a lot of memory.
 
 ``` stata
-stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(*)
+stdata360 get, agency(TN1) dataflow(MILLED_RICE) key(*)
 ```
 
 Always give `agency()` and `dataflow()` and exactly one of `filters()` and `key()`. With both, Data360 would ignore the filters. `start()` and `end()` are optional and include the periods given. `frame()` is optional. If you give a frame name, use a valid, unused Stata name that does not start with two underscores. To reuse a name, drop its frame from another frame with a command such as `frame drop kenya`.
+
+### Look up and search lists
+
+```text
+stdata360 datasets [, agency(string) frame(string)]
+stdata360 describe, agency(string) dataflow(string) [column(string) all frame(string)]
+```
+
+`datasets` asks for all agencies if `agency()` is omitted or set to `*`. On 25 December 2026, `WB.DEC`, `WB.DEC.IG` and `TN1` could be listed. The full list and the list for `WB.DEC.DG` could not be read. An incomplete entry can stop py-xcore from reading a list (py-xcore issue 60). You can still describe a known dataset in that agency, such as `DF_PIP`.
+
+`describe` shows dimensions (columns that identify a series or period), then measures (the values), then attributes (details about the values). Dimensions appear in the order used in `key()`. With `column()`, the command shows codes that Data360 reports as having at least one row. The row can have a missing value. Codes that have data one by one may have none together.
+
+Use `all` with `column()` to include the full official list. When Data360 can tell, the codes are marked `(has data)` or `(no data)`. If availability is not known, the official list is shown and the dataset may still have data. A confirmed count of zero means no data. Data360 does not report availability for attributes or measures. Data360 may report data for a code outside the official list. Stata shows that code with a blank name and a warning because `filters()` refuses it.
+
+Both commands show their results in Stata. Add `frame(name)` to save a copy in a new frame. With no name, the list is shown without creating a frame. At most 300 codes are shown, and the frame keeps the full list. For example, save the official indicator list for the Poverty and Inequality Platform and find names that contain "poverty".
+
+```stata
+stdata360 describe, agency(WB.DEC.DG) dataflow(DF_PIP) column(INDICATOR) all frame(codes)
+frame codes: list if strpos(lower(name), "poverty")
+```
+
+| Listing | Columns in the new frame |
+|---|---|
+| `datasets` | `agency`, `dataflow`, `version`, `name`, sorted by agency, dataset code and version |
+| `describe` | `column`, `name`, `role`, `in_filters`, `codes`, `codes_with_data`. The role is `dimension`, `measure` or `attribute`. |
+| `describe` with `column()` | `code`, `name`, `has_data`, sorted by code |
+
+`in_filters` is 1 if the column can be used in `filters()`, and 0 otherwise. `codes` is the size of the official list and is missing for a column without a list. `codes_with_data` is the number of codes with data. `has_data` is 1 for a code with data and 0 for a code with none. Both `codes_with_data` and `has_data` are missing (`.`) when Data360 does not say. Codes stay text and names are blank if Data360 gives none.
+
+After either listing, `r(N)` counts all rows, including codes beyond the screen limit. `r(frame)` is empty unless a frame was saved. Both commands also store `r(agency)` (empty for all agencies), `r(endpoint)` (service address), `r(version)` (package version), `r(pyxcore_version)` and `r(python_version)`. After `describe`, `r(dataflow)` holds the dataset code and `r(column)` holds the requested column name, if any.
 
 ### Values in the new frame
 
@@ -153,38 +218,39 @@ A `TIME_PERIOD` column with four-digit years and optional blanks holds numbers. 
 
 When Data360 defines a column as `Float`, `py-xcore` delivers about seven digits of precision. Stata usually stores these numbers in a `float`. It uses a `double`, which holds about 16 digits, if the column has a number too large or too close to zero for a `float` to keep. It keeps the numbers `py-xcore` delivered, with the precision they already had.
 
-All three commands store results in `r()`. After a download, `r(filters)` holds the filter text, `r(end)` holds the last period requested, and `r(text_measures)` lists the measures that stayed text because an entry could not be converted. See `help stdata360` for the full list.
+After a download, `r(filters)` holds the filter text, `r(end)` holds the last period requested, and `r(text_measures)` lists the measures that stayed text because an entry could not be converted. See `help stdata360` for the full list.
 
 ## If something fails
 
-Each planned failure shows a message and stops with its own return code, the number Stata shows as `r(#)`. After a failed `check` or `get`, there is no new frame and your data, frames and settings are as before. A failed `stdata360 setup` can leave a partly built folder `~/.local/share/stdata360` and its `setup.log`. The commands skip a partly built Python. Type `stdata360 setup` again to rebuild it, or delete the folder.
+Each planned failure shows a message and stops with its own return code, the number Stata shows as `r(#)`. After a failed `check`, listing or download, there is no new frame and your data, frames and settings are as before. A failed `stdata360 setup` can leave a partly built folder `~/.local/share/stdata360` and its `setup.log`. The commands skip a partly built Python. Type `stdata360 setup` again to rebuild it, or delete the folder.
 
 | Code | Name | Meaning |
 |------|------|---------|
-| 198 | `syntax` | A subcommand or option is missing or invalid, or the command has extra words. Give exactly one of `key()` and `filters()`. Query values must be valid UTF-8 (the way Stata reads text) and at most 5,000 bytes. A plain letter takes one byte and a letter with an accent takes two or more. Give `frame()` a valid Stata name without two underscores at the start. |
+| 198 | `syntax` | A subcommand or option is missing or invalid. `describe` needs `agency()` and `dataflow()`. Use `all` only with `column()`. Empty values and values containing only spaces count as omitted for a listing. For `get`, give exactly one of `key()` and `filters()`. Query values must be valid UTF-8 (the way Stata reads text) and at most 5,000 bytes. A plain letter takes one byte and a letter with an accent takes two or more. Give `frame()` a valid Stata name without two underscores at the start. |
 | 110 | `frame_exists` | The frame already exists. Nothing is downloaded. |
 | 8361 | `python_unavailable` | Stata finds no Python. |
 | 8362 | `python_unsupported` | The Python that Stata is set to is outside 3.11 to 3.14. |
 | 8363 | `handoff_unavailable` | The package's own Python file is missing, unreadable or from another version. Install again with `replace`, then type `stdata360 check`. |
 | 8364 | `pyxcore_missing` | The selected Python could not load `py-xcore`. |
 | 8365 | `pyxcore_untested` | `py-xcore` is installed but is not version 0.9.0. |
-| 8366 | `download_failed` | The download failed. Your request may be fine. Try again later. If the service could not be reached, check your internet connection. The message also shows what `py-xcore` reported. |
+| 8366 | `download_failed` | The service call failed or returned an answer the program could not use. If the full list cannot be read, try one agency. If an agency's list cannot be read, try describing a known dataset. For a connection failure, check your internet connection and try again later. |
 | 8367 | `transfer_failed` | Stata has no room for another frame or the table could not be copied exactly. The message may report an unsupported kind of column, a number Stata cannot store safely, a coded column delivered as numbers, missing column definitions, invalid text, or a copy that failed. The command needs plain row numbers and between 1 and 32,767 columns with distinct, valid names. A text cell can hold up to 2,045 bytes and cannot include NUL, the invisible character with code 0. |
 | 8368 | `setup_unavailable` | `stdata360 setup` runs on a Mac only, for now. The message shows the steps by hand. |
 | 8369 | `setup_failed` | `stdata360 setup` could not finish: `uv` could not be installed (the message shows the line to type in Terminal), an install step failed (the message names it), the folder name holds a character setup cannot use or is not a full path, another setup is running in the same folder, the folder holds a `python` or `cache` folder that setup did not make, or Stata cannot find your home folder or write a temporary file. Details are in `setup.log`. |
 | 8370 | `python_other_started` | `setup` only. Stata is using the private Python that setup would rebuild. Restart Stata, then type `stdata360 setup`. |
-| 8371 | `request_refused` | Check the agency, dataset, key, filter names and codes, or the periods in `start()` and `end()`. If `filters()` is written incorrectly, the message shows an example. A wrong filter name brings up the available names. A column without a list of codes cannot be used in `filters()`. |
-| 8372 | `no_data` | Data360 has no data for this valid request. Try other periods in `start()` and `end()`, or change `key()` or `filters()`. |
+| 8371 | `request_refused` | An agency can be unknown or have no datasets. `describe` refuses an unknown column or a column without a list of codes. For `get`, check the agency, dataset, key, filter names and codes, or periods in `start()` and `end()`. Match codes exactly, including capital letters. |
+| 8372 | `no_data` | The list of datasets or list of codes is empty, or a download request has no rows. For a download, try other periods or selections. |
 | 8373 | `program_failed` | The separate Python program did not return a usable result. The message shows the last lines the program wrote, if available. |
 
 For codes 8361 to 8365 and 8368 to 8370, the message gives the exact command to type next. On a Mac, the first suggestion for codes 8361, 8362, 8364 and 8365 is `stdata360 setup`. Report problems as an issue in [GPID-WB/stdata360](https://github.com/GPID-WB/stdata360/issues). Include the command, the full message, and the report from `stdata360 check`. Do not include passwords or access tokens.
 
+If you press Break, the command stops with Stata's usual code 1.
+
 ## Pilot limits
 
 - Column names use plain letters, digits and underscores (`_`) only, up to 32 characters. The first character must be a plain letter or underscore. Stata's reserved names, such as `_all`, are also refused.
-- There is no `stdata360 list` yet. Use the names and codes from the dataset.
 - Each download uses a fresh frame. The pilot runs on the test service.
-- No metadata: the source, units and variable labels are not transferred.
+- No metadata in the data that `get` downloads: the source, units and variable labels are not transferred. `describe` shows the names of columns and codes.
 - `stdata360 setup` on a Mac only, and no option to remove the private Python (delete its folder).
 
 ## Tested and not verified versions
@@ -199,7 +265,8 @@ Not verified:
 - Python 3.11, 3.12 and 3.14. They are inside the supported range, but `stdata360` has not run with them.
 - `stdata360 setup` on an Intel Mac, and behind a proxy or a company network.
 - Python from Anaconda or from the operating system.
-- The production service, frequencies other than yearly, and datasets other than the two tested ones: Kenya's population (`WB.DEC`, `DF_WDI_POPULATION`) and milled rice (`TN1`, `MILLED_RICE`).
+- The production service, and downloads at frequencies other than yearly.
+- Downloads with `get` from datasets other than the two tested ones: Kenya's population (`WB.DEC`, `DF_WDI_POPULATION`) and milled rice (`TN1`, `MILLED_RICE`). For the listings, the codes with data were compared with complete downloads of milled rice and of `DF_WDI_LABOR`.
 - Pressing Break in the Stata window during a download. The terminal test uses Ctrl-C.
 - Opening `help stdata360` in the Stata window.
 
@@ -220,7 +287,7 @@ This is for people who work on the package. The test runner `tests/run_pilot_che
 .venv/bin/python -B tests/run_pilot_checks.py --case all --stata "/Applications/StataNow/StataMP.app/Contents/MacOS/stata-mp" --python .venv/bin/python --bare-python "/path/to/python-without-py-xcore" --unsupported-python "/path/to/python-3.15" --run-dir "/path/to/new-run-folder"
 ```
 
-- `--case`: one or more of `install`, `check`, `guidance`, `get-offline`, `get-preserve`, `regression`, `setup-offline`, `sessions`, `hosted`, `get-live`, `setup-live`, or `all`. `get-offline` checks the returned table and failures with empty memory. `get-preserve` repeats the failures with data in memory and checks comparisons with a reference. `setup-offline` runs `stdata360 setup` from an installed copy with a stand-in `uv` (no downloads). `sessions` checks which Python is used under different Stata session settings. `get-live` and `setup-live` need `--live`. `setup-live` uses about 270 MB of disk space in the run folder.
+- `--case`: one or more of `install`, `check`, `guidance`, `list-offline`, `get-offline`, `get-preserve`, `regression`, `setup-offline`, `sessions`, `hosted`, `list-live`, `get-live`, `setup-live`, or `all`. `list-offline` checks the dataset, column and code listings with a stand-in client. `get-offline` checks the returned table and failures with empty memory. `get-preserve` repeats the failures with data in memory and checks comparisons with a reference. `setup-offline` runs `stdata360 setup` from an installed copy with a stand-in `uv` (no downloads). `sessions` checks which Python is used under different Stata session settings. `list-live`, `get-live` and `setup-live` need `--live`. `setup-live` uses about 270 MB of disk space in the run folder.
 - `--stata`: the Stata program that runs in batch mode. The path above is an example for StataNow MP on macOS.
 - `--python`: the tested Python, with `py-xcore` 0.9.0 and its tested libraries. It must be the Python of a virtual environment, such as `.venv/bin/python`.
 - `--run-dir`: a new empty folder outside the repository. The runner refuses any other folder. Use a new folder for every run.
