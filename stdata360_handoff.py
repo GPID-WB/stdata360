@@ -716,7 +716,10 @@ def codes_table(item: Any, answer: Availability, show_all: bool) -> tuple[list[C
         lines.append(COMBINATIONS)
         example = next((c for c in sorted(active.intersection(official)) if safe(c)), None)
         if in_filters(item) and example and safe(item.id):
-            lines.append(f"Example: filters({screen(item.id)}={screen(example)})")
+            line = f"Example: filters({screen(item.id)}={screen(example)})"
+            # Stata breaks a long line, and a broken line cannot be copied.
+            if len(line) <= 76:
+                lines.append(line)
     return listing_columns(("code", "name", "has_data"), rows, 1), lines
 
 
@@ -737,7 +740,7 @@ def get_example(schema: Any, answer: Availability) -> list[str]:
             if not safe(code):
                 return []
         choice = f"{screen(item.id)}={screen(code)}"
-        # Stata breaks a long line, and a broken line cannot be copied.
+        # As above: 8 spaces, the choice and " ///" must fit in 76 columns.
         if len(choice) > 64:
             choice = f"{screen(item.id)}=<code>"
         choices.append(choice)

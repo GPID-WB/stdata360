@@ -1347,6 +1347,12 @@ class ListingTests(unittest.TestCase):
             self.assertIn(f"        AREA={code if shown else '<code>'} ///\n", text)
             example = text[text.index("stdata360 get"):text.index("\n    )")]
             self.assertLessEqual(max(map(len, example.splitlines())), 76)
+        for width, shown in ((53, True), (54, False)):
+            code = "C" * width
+            self.client.get_schema.return_value = self.structure(ids=[code])
+            self.client.get_availability.return_value = self.answer([
+                self.key("AREA", code), self.key("FREQ", "Y")])
+            self.assertEqual(f"Example: filters(AREA={code})" in self.run_listing(column="AREA"), shown)
 
     def test_codes_default_all_and_unknown_for_other_roles(self):
         self.client.get_availability.return_value = self.answer(count=None)
@@ -1462,6 +1468,8 @@ class ListingTests(unittest.TestCase):
                                end_period=TimePeriodBoundary("2021"))
         bad.append(self.answer([*valid, self.key("REF", time_range=period),
                                 self.key("TIME_PERIOD", time_range=period)]))
+        # Only TIME_PERIOD may give a period instead of codes.
+        bad.append(self.answer([freq, self.key("AREA", time_range=period)]))
         for ref in ("B:F(1.0)", "A:G(1.0)", "A:F(2.0)"):
             bad.append(self.answer(reference=self.reference.replace("A:F(1.0)", ref)))
         for key in ("valid_from", "valid_to"):
