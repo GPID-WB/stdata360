@@ -1,7 +1,8 @@
 ---
 date: 2026-12-25
 title: "Step 4: list datasets, and show a dataset's columns and codes"
-status: active
+status: completed
+completed-phases: [1, 2]
 scope: "Standard"
 brainstorm: null
 language: "both"
@@ -212,10 +213,10 @@ Python tests for each rule; Stata tests in batch mode with a stand-in client and
 
 ## Documentation Checklist
 
-- [ ] README and help file: commands, options, frames, results, codes
-- [ ] Comments at the top of `stdata360.ado` and `stdata360_handoff.py`
-- [ ] Version 0.6.0 in its four places
-- [ ] `compound-gpid.md` current focus; context file; roadmap; execution report
+- [x] README and help file: commands, options, frames, results, codes
+- [x] Comments at the top of `stdata360.ado` and `stdata360_handoff.py`
+- [x] Version 0.6.0 in its four places
+- [x] `compound-gpid.md` current focus; context file; roadmap; execution report
 
 ## Risks & Mitigations
 

@@ -1,32 +1,32 @@
 {
   "schemaVersion": "compound-gpid-active-state-v1",
-  "updatedAt": "2026-12-24T00:00:00Z",
+  "updatedAt": "2026-12-26T00:00:00Z",
   "workflow": "/cg-work",
   "status": "completed",
-  "branch": "feat/numbers-names-default-frames",
-  "plan": ".cg-docs/plans/2026-12-24-numbers-names-default-frames.md",
-  "executionReport": ".cg-docs/work-reports/2026-12-24-numbers-names-default-frames.md",
+  "branch": "feat/list-datasets-and-codes",
+  "plan": ".cg-docs/plans/2026-12-25-list-datasets-and-codes.md",
+  "executionReport": ".cg-docs/work-reports/2026-12-25-list-datasets-and-codes.md",
   "currentPhase": null,
   "evidenceStatus": [
     {
       "id": "V1",
       "status": "passed",
-      "ref": "162 Python tests"
+      "ref": "182 Python tests"
     },
     {
       "id": "V2",
       "status": "passed",
-      "ref": "nine offline Stata cases"
+      "ref": "ten offline Stata cases"
     },
     {
       "id": "V3",
       "status": "passed",
-      "ref": "live Kenya by key and by name, and MILLED_RICE, equal the library's tables"
+      "ref": "live lists, codes and periods equal py-xcore's answers and complete downloads"
     },
     {
       "id": "V4",
       "status": "passed",
-      "ref": "execution report: 17 deliberate errors, all caught"
+      "ref": "execution report: 22 deliberate errors, all caught"
     },
     {
       "id": "V5",
@@ -46,5 +46,5 @@
   ],
   "unresolvedDecisions": [],
   "artifactRefs": [],
-  "nextCommand": "/cg-plan step 4 of roadmap.json: list datasets and show a dataset's dimensions and codes (ClickUp 1gar0bkq2jm)"
+  "nextCommand": "/cg-plan step 5 of roadmap.json: stdata360 setup on World Bank Windows laptops, and a one-page tester guide (ClickUp 1gar0bkpcw1, 1gar0bkq2jn)"
 }
