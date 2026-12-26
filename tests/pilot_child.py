@@ -17,6 +17,11 @@ SOURCES = {
 
 
 RESULT_EDITS = {
+    "wrong_order": ("name_1=agency\ntype_1=str1\nname_2=dataflow",
+                    "name_1=dataflow\ntype_1=str1\nname_2=agency"),
+    "wrong_kind": ("type_1=str1", "type_1=double"),
+    "wrong_number": ("type_3=double", "type_3=float"),
+    "copy_type": ("type_1=str1", "type_1=str2"),
     "bad_type": ("type_3=double", "type_3=long"),
     "bad_width": ("type_1=str3", "type_1=str2046"),
     "bad_measure": ("text_measures=", "text_measures=UNKNOWN"),
@@ -94,7 +99,14 @@ def run(script, argv):
         sys.modules[spec.name] = handoff
         spec.loader.exec_module(handoff)
         stub = pilot_stubs.StubLibrary()
-        if scenario in SOURCES:
+        if scenario.startswith(("datasets:", "describe:")):
+            # Record the original options before the handoff reads or normalizes them.
+            record["options"] = Path(argv[1]).read_bytes().decode().split("\0")[8:]
+            scenario = scenario.split(":")[1]
+            stub.scenario = scenario
+            if scenario == "untested":
+                handoff.read_pyxcore_install = lambda: SOURCES["untested"]
+        elif scenario in SOURCES:
             handoff.read_pyxcore_install = lambda: SOURCES[scenario]
         elif scenario not in RESULT_EDITS and scenario not in (
                 "check", "bad_filters", "damaged", "short_row", "short_column", "no_result",
@@ -110,7 +122,13 @@ def run(script, argv):
             record["exception"] = repr(error)
             raise
         result, data = Path(argv[2]), Path(argv[4])
-        if scenario == "damaged":
+        if scenario in ("short_message", "extra_message"):
+            message = Path(argv[3])
+            lines = message.read_bytes().splitlines(keepends=True)
+            assert len(lines) > 1
+            message.write_bytes(b"".join(lines[:-1] if scenario == "short_message"
+                                         else lines + [b"extra\n"]))
+        elif scenario == "damaged":
             data.write_bytes(b"damaged Stata file")
         elif scenario in ("short_row", "short_column"):
             import pandas as pd
@@ -155,7 +173,7 @@ def run(script, argv):
         record["complete"] = True
     finally:
         if stub is not None:
-            record.update(factory=stub.factory_calls, requests=stub.data_calls, closed=stub.closed)
+            record.update(factory=stub.factory_calls, requests=stub.requests, closed=stub.closed)
         with (work / "calls.jsonl").open("a", encoding="utf-8") as stream:
             print(json.dumps(record), file=stream)
 

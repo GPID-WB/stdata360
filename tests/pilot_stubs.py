@@ -1,4 +1,4 @@
-"""Stand-ins and helpers for the pilot checks of ``stdata360 get``.
+"""Stand-ins and helpers for the pilot checks of ``stdata360``.
 
 Loaded by pilot_child.py and inside Stata's Python by tests/pilot_get_offline.do and
 tests/pilot_get_live.do, with the tests folder put on Python's search path for
@@ -209,6 +209,18 @@ def scenario_error(scenario: str) -> BaseException:
     raise ValueError(f"Unknown error scenario: {scenario}")
 
 
+SPECIAL = '$S_DATE `x\' "é" {cmd:literal}\ttab\nend'
+
+
+def listing_error(scenario: str, path: str) -> Exception:
+    from py_xcore import ServiceError
+
+    status = {"not_found": 404, "unknown": 404, "unavailable": 503,
+              "bad_request": 400, "unreadable": 200}[scenario]
+    return ServiceError("stand-in response", url=f"https://stand-in.invalid/{path}/F",
+                        status_code=status)
+
+
 class StubClient:
     """Stand-in for one py-xcore client."""
 
@@ -216,12 +228,89 @@ class StubClient:
         self.library = library
 
     def get_data(self, *args: Any, **kwargs: Any) -> SimpleNamespace:
-        self.library.data_calls.append((args, kwargs))
+        self.library.requests.append(("get_data", args, kwargs))
         if self.library.scenario in ERRORS:
             raise scenario_error(self.library.scenario)
         scenario = self.library.scenario
         data = scenario_data(scenario)
         return SimpleNamespace(data=data, structure=structure(scenario, list(data.columns)))
+
+    def get_dataflows(self, *args: Any, **kwargs: Any) -> list[Any]:
+        from pysdmx.model import Agency, Dataflow
+
+        self.library.requests.append(("get_dataflows", args, kwargs))
+        scenario = self.library.scenario
+        if scenario in ("not_found", "unreadable", "bad_request"):
+            raise listing_error(scenario, "structure")
+        if scenario == "empty":
+            return []
+        if scenario == "unsafe":
+            return [Dataflow(id="F}", agency="A", name="Plain")]
+        flows = [Dataflow(id="Z", agency="A", version="1.0"),
+                 Dataflow(id="F", agency=Agency(id="A"), version="2.0", name="Second"),
+                 Dataflow(id="F", agency="A", version="1.0", name=SPECIAL)]
+        if not args:
+            flows.insert(0, Dataflow(id="B1", agency="B", name="Another"))
+        return flows
+
+    def get_schema(self, *args: Any, **kwargs: Any) -> Any:
+        from pysdmx.model import Code, Codelist, Component, Components, Concept, Role, Schema
+
+        self.library.requests.append(("get_schema", args, kwargs))
+        scenario = self.library.scenario
+        if scenario == "missing_flow":
+            raise listing_error("not_found", "structure")
+
+        def item(name, role, codes=(), label=None, **options):
+            if codes:
+                entries = [Code(id=key, name=text) for key, text in codes]
+                options["local_codes"] = Codelist(id="C", agency="A", items=entries)
+            return Component(id=name, concept=Concept(id=name), role=role, required=False,
+                             name=label, **options)
+
+        areas = [("03", "South"), ("02", None), ("01", SPECIAL)]
+        if scenario == "many":
+            areas = [(f"{n:03}", f"Place{n:03}") for n in range(301, 0, -1)]
+        return Schema(context="dataflow", agency="A", id="G" if scenario == "wrong_flow" else "F",
+                      name="Survey", components=Components([
+                          item("STATUS", Role.ATTRIBUTE, [("E", "Estimate")], attachment_level="O"),
+                          item("VALUE", Role.MEASURE),
+                          item("AREA", Role.DIMENSION, areas, SPECIAL),
+                          item("FREQ", Role.DIMENSION, [("Y", "Annual"), ("Q", "Quarterly")]),
+                          item("TIME_PERIOD", Role.DIMENSION),
+                      ]))
+
+    def get_availability(self, *args: Any, **kwargs: Any) -> Any:
+        from pysdmx.model import (AvailabilityConstraint, ConstraintAttachment, CubeKeyValue,
+                                  CubeRegion, CubeTimeRange, CubeValue, TimePeriodBoundary)
+
+        self.library.requests.append(("get_availability", args, kwargs))
+        scenario = self.library.scenario
+        if scenario == "interrupt":
+            scenario_data("interrupt")
+        if scenario in ("unknown", "unavailable", "bad_request"):
+            raise listing_error(scenario, "availability")
+        if scenario == "other_404":
+            raise listing_error("not_found", "structure")
+        flow = "G" if scenario == "wrong_answer" else "F"
+        reference = f"urn:sdmx:org.sdmx.infomodel.datastructure.Dataflow=A:{flow}(1.0)"
+        period = CubeTimeRange(start_period=TimePeriodBoundary("2015-01-01T00:00:00.000"),
+                               end_period=TimePeriodBoundary("2020-12-31"))
+        areas = ["03", "01"]
+        if scenario == "outside":
+            areas = ["00"]
+        elif scenario == "many":
+            areas = [f"{n:03}" for n in range(1, 302)]
+        keys = [CubeKeyValue("FREQ", [CubeValue("Y")]),
+                CubeKeyValue("TIME_PERIOD", [], time_range=period),
+                CubeKeyValue("AREA", [CubeValue(code) for code in areas])]
+        if scenario == "incomplete":
+            keys.pop()
+        if scenario == "zero":
+            keys.clear()
+        return AvailabilityConstraint(
+            constraint_attachment=ConstraintAttachment(None, dataflows=[reference]),
+            cube_region=CubeRegion(keys), obs_count=0 if scenario == "zero" else 400)
 
     def close(self) -> None:
         self.library.closed += 1
@@ -239,8 +328,12 @@ class StubLibrary:
             raise ValueError(f"Unknown scenario: {scenario}")
         self.scenario = scenario
         self.factory_calls: list[tuple[tuple, dict]] = []
-        self.data_calls: list[tuple[tuple, dict]] = []
+        self.requests: list[tuple[str, tuple, dict]] = []
         self.closed = 0
+
+    @property
+    def data_calls(self) -> list[tuple[tuple, dict]]:
+        return [(args, kwargs) for method, args, kwargs in self.requests if method == "get_data"]
 
     def factory(self, *args: Any, **kwargs: Any) -> StubClient:
         self.factory_calls.append((args, kwargs))
@@ -270,7 +363,7 @@ def last_call() -> StubLibrary:
     call = json.loads(Path("calls.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     stub = StubLibrary()
     stub.factory_calls = [(tuple(args), kwargs) for args, kwargs in call["factory"]]
-    stub.data_calls = [(tuple(args), kwargs) for args, kwargs in call["requests"]]
+    stub.requests = [(method, tuple(args), kwargs) for method, args, kwargs in call["requests"]]
     stub.closed = call["closed"]
     return stub
 
