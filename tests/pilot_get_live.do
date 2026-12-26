@@ -7,7 +7,7 @@ assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 confirm file `"`pilot_reference'"'
 
 // What the test expects, written here independently of the package files.
-local expected_command "0.5.0"
+local expected_command "0.6.0"
 local expected_pyxcore "0.9.0"
 local expected_endpoint "https://idpms-qa.worldbank.org/disseminate/sdmx"
 local code_frame_exists 110

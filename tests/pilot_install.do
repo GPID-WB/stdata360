@@ -144,7 +144,7 @@ pilot_assert_message `"`help_text'"' "stdata360 get, agency(string) dataflow(str
 // Both ways of selecting Kenya and the change from text to numbers.
 pilot_assert_message `"`help_wide'"' "stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) filters(REF_AREA=KEN INDICATOR=POP SEX=_T AGE=_T URBANIZATION=_T UNIT_MEASURE=PS FREQ=A) start(2015) end(2020)"
 pilot_assert_message `"`help_text'"' "stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(KEN.POP._T._T._T.PS.A) start(2015) end(2020) frame(kenya)"
-pilot_assert_message `"`help_text'"' "stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) key(*)"
+pilot_assert_message `"`help_text'"' "stdata360 get, agency(TN1) dataflow(MILLED_RICE) key(*)"
 pilot_assert_message `"`help_text'"' "OBS_VALUE and yearly TIME_PERIOD now hold numbers in the Kenya example."
 pilot_assert_message `"`help_text'"' "keep if TIME_PERIOD == 2020"
 pilot_assert_message `"`help_text'"' "The download now stores r(filters), r(end) and r(text_measures)."
@@ -185,7 +185,7 @@ foreach phrase in "not a release" "test service" "StataNow 19.5 MP" ///
     "Python 3.13.14" "uv 0.12.0" "0c43e68" "Setting up Python" ///
     "~/.local/share/stdata360" "270 MB" "already set up" "setup.log" ///
     "If setup is not available or fails" "source_unknown" "source_differs" ///
-    "r(pyxcore_url)" "delete the folder" "Updating from 0.4.0" "pilot version 0.5.0" ///
+    "r(pyxcore_url)" "delete the folder" "Updating from 0.4.0" "pilot version 0.6.0" ///
     "data360_1" "r(frame)" "r(filters)" "r(end)" "r(text_measures)" "destring" ///
     "Not verified" "Stata 16, 17, 18" "other than MP" "Windows and Linux" ///
     "Python 3.11, 3.12 and 3.14" "Anaconda" "production service" "Break" ///

@@ -22,8 +22,8 @@ Example:
         --stata <stata program> --python <tested python> \
         --run-dir <new empty folder outside the repository>
 
-Cases: install, check, guidance, get-offline, get-preserve, regression, setup-offline,
-sessions and hosted run offline; get-live and setup-live need --live (setup-live downloads
+Cases: install, check, guidance, list-offline, get-offline, get-preserve, regression, setup-offline,
+sessions and hosted run offline; list-live, get-live and setup-live need --live (setup-live downloads
 uv's Python and py-xcore, about 270 MB, into the run folder).
 
 To add a case, write a function that takes a ``Context`` and returns a list of
@@ -210,8 +210,8 @@ def run_stata(ctx: Context, folder: Path, do_name: str, *, empty_path: bool = Fa
     return log.read_text(encoding="utf-8", errors="replace")
 
 
-def run_terminal(ctx: Context, folder: Path, home: Path) -> str:
-    """Interrupt a real foreground download, then retry in the same terminal."""
+def run_terminal(ctx: Context, folder: Path, home: Path, scenario: str) -> str:
+    """Interrupt a foreground request, then retry in the same terminal."""
     import pty
     import select
     import signal
@@ -247,8 +247,11 @@ def run_terminal(ctx: Context, folder: Path, home: Path) -> str:
         wait_until(lambda: output.endswith(b". "))
         os.write(fd, b"quietly do session.do\n")
         wait_until(lambda: (folder / "next.txt").is_file() and output.endswith(b". "))
-        os.write(fd, b"capture noisily stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) "
-                     b"key(KEN.POP._T._T._T.PS.A) start(2015) frame(interrupted)\n")
+        if scenario == "list_interrupt":
+            os.write(fd, b"capture noisily stdata360 describe, agency(A) dataflow(F) frame(interrupted)\n")
+        else:
+            os.write(fd, b"capture noisily stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) "
+                         b"key(KEN.POP._T._T._T.PS.A) start(2015) frame(interrupted)\n")
         wait_until(lambda: started.exists() and started.stat().st_size)
         child = int(started.read_text(encoding="ascii"))
         os.write(fd, b"\x03")
@@ -362,6 +365,30 @@ def install_child(ctx: Context, private: Path, folder: Path) -> None:
         (folder / name).touch(exist_ok=False)
 
 
+def check_listing_call(call: dict) -> str:
+    """A ticket names the operation, response, optional agency or column, and all flag."""
+    mode, scenario, *options = call["scenario"].split(":")
+    option = options[0] if options else ""
+    endpoint = "https://idpms-qa.worldbank.org/disseminate/sdmx"
+    fields = ["endpoint", endpoint, "agency"]
+    if mode == "datasets":
+        fields.append(option)
+        expected = [["get_dataflows", [option] if option else [], {}]]
+    else:
+        fields += ["A", "dataflow", "F", "column", option, "all", "1" if options[1:] else ""]
+        expected = [["get_schema", ["A", "F"], {}]]
+        if scenario not in ("missing_flow", "wrong_flow", "no_codes", "unknown_column"):
+            expected.append(["get_availability", ["A", "F"], {}])
+    if scenario == "untested":
+        expected = []
+    factory = [[[endpoint], {}]] if expected else []
+    if (call["mode"] != mode or call.get("options") != fields + [""] or
+            call["factory"] != factory or call["requests"] != expected or
+            call["closed"] != len(factory)):
+        return f"Expected {fields} and {expected}, recorded {call}"
+    return ""
+
+
 def check_calls(folder: Path) -> str:
     """Require one fresh record for every expected launch, including errors."""
     expected = (folder / "expected.txt").read_text().splitlines()
@@ -370,19 +397,26 @@ def check_calls(folder: Path) -> str:
         return f"Expected {expected}, recorded {[c.get('scenario') for c in calls]}"
     for call in calls:
         scenario = call["scenario"]
-        mode = "check" if scenario in ("check", "unknown", "commit", "archive",
-                                      "tested_commit", "untested") else "get"
-        count = int(mode == "get" and scenario not in ("get_untested", "bad_filters"))
-        if call["network"] or call["real"] or call["mode"] != mode:
+        if call["network"] or call["real"]:
             return f"Unexpected call: {call}"
-        for _, options in call["requests"]:
-            if (options["key"] is None) == (options["filters"] is None):
-                return f"Expected exactly one of key or filters: {call}"
-        if scenario == "interrupt":
+        if scenario in ("interrupt", "describe:interrupt"):
             if not call.get("interrupted"):
                 return "The stand-in did not receive the interrupt"
         elif not call.get("complete") and scenario not in ("value_error", "key_error"):
             return f"Child failed: {call}"
+        if scenario.startswith(("datasets:", "describe:")):
+            problem = check_listing_call(call)
+            if problem:
+                return problem
+            continue
+        mode = "check" if scenario in ("check", "unknown", "commit", "archive",
+                                      "tested_commit", "untested") else "get"
+        count = int(mode == "get" and scenario not in ("get_untested", "bad_filters"))
+        if call["mode"] != mode:
+            return f"Unexpected call: {call}"
+        for method, _, options in call["requests"]:
+            if method != "get_data" or (options["key"] is None) == (options["filters"] is None):
+                return f"Expected get_data with exactly one of key or filters: {call}"
         if (len(call["factory"]), len(call["requests"]), call["closed"]) != (count,) * 3:
             return f"Unexpected client, request or close count: {call}"
     return ""
@@ -501,8 +535,8 @@ def run_session(ctx: Context, case_name: str, session: Session) -> Outcome:
         say(f"[{name}] FAILURE: {error}")
         return Outcome(name, False, str(error))
     started = time.monotonic()
-    if session.scenario == "interrupt":
-        log = run_terminal(ctx, folder, home)
+    if session.scenario in ("interrupt", "list_interrupt"):
+        log = run_terminal(ctx, folder, home, session.scenario)
     elif case_name == "hosted":
         log = run_hosted(ctx, folder, home)
     else:
@@ -750,6 +784,20 @@ def guidance_case(ctx: Context) -> list[Outcome]:
     ])
 
 
+@case("list-offline")
+def list_offline_case(ctx: Context) -> list[Outcome]:
+    """Check the three listings, preflight errors, failed copies and Break."""
+    script = "pilot_list_offline.do"
+    return run_sessions(ctx, "list-offline", [
+        Session("tables", script, "tables", private="child"),
+        Session("errors", script, "errors", private="child"),
+        Session("break", script, "list_interrupt", private="child"),
+        Session("no-python", script, "no_python", python="none"),
+        Session("unsupported", script, "unsupported", python="unsupported"),
+        Session("missing", script, "missing", python="bare"),
+    ])
+
+
 @case("get-offline")
 def get_offline_case(ctx: Context) -> list[Outcome]:
     """``stdata360 get`` with a stand-in client: no network in any session."""
@@ -946,6 +994,25 @@ def setup_live_case(ctx: Context) -> list[Outcome]:
     outcomes.append(Outcome("setup-live/profiles-unchanged", profile_state() == profiles_before,
                             "the user's shell profile files have the same size and time"))
     return outcomes
+
+
+@case("list-live", live=True)
+def list_live_case(ctx: Context) -> list[Outcome]:
+    """Make the comparison tables with the same Python in a separate process."""
+    folder = ctx.run_dir / "list-live" / "reference"
+    folder.mkdir(parents=True)
+    log = folder / "reference.log"
+    with log.open("w", encoding="utf-8") as stream:
+        result = subprocess.run([ctx.python, "-B", str(TESTS / "pilot_list_reference.py")],
+                                cwd=folder, stdin=subprocess.DEVNULL, stdout=stream,
+                                stderr=subprocess.STDOUT, timeout=SESSION_TIMEOUT)
+    say(f"[list-live/reference] log: {log}")
+    say(log.read_text(encoding="utf-8"))
+    reference = Outcome("list-live/reference", result.returncode == 0, str(log))
+    if not reference.passed:
+        return [reference]
+    return [reference, run_session(ctx, "list-live", Session(
+        "tables", "pilot_list_live.do", "live", values={"reference": str(folder)}))]
 
 
 @case("get-live", live=True)
