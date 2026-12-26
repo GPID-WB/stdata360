@@ -288,7 +288,9 @@ class PackageFileTests(unittest.TestCase):
         self.assertNotRegex(command, r"stdata360_(check|get|setup) `rest'")
         # Compare with macval() and report the raw word through Mata.
         self.assertNotIn("`subcommand'", command)
-        self.assertEqual(command.count("`macval(subcommand)'"), 4)
+        self.assertEqual(command.count("`macval(subcommand)'"), 6)
+        for mode in ("datasets", "describe"):
+            self.assertIn(f"stdata360_listing {mode} `macval(rest)'", command)
         self.assertIn('st_local("subcommand")', command)
 
     def test_manifest_installs_the_three_package_files(self) -> None:
@@ -298,15 +300,15 @@ class PackageFileTests(unittest.TestCase):
         # net install skips .sh files, so the setup script is never listed (plan F8).
         self.assertNotIn("stdata360_setup.sh", manifest)
 
-    def test_version_is_0_5_0_in_all_four_places(self) -> None:
-        self.assertEqual(handoff.HANDOFF_VERSION, "0.5.0")
+    def test_version_is_0_6_0_in_all_four_places(self) -> None:
+        self.assertEqual(handoff.HANDOFF_VERSION, "0.6.0")
         command = COMMAND_FILE.read_text(encoding="utf-8")
-        self.assertRegex(command, r"^\*! version 0\.5\.0 ")
-        self.assertIn('return local version "0.5.0"', command)
+        self.assertRegex(command, r"^\*! version 0\.6\.0 ")
+        self.assertIn('return local version "0.6.0"', command)
         help_text = (PACKAGE_ROOT / "stdata360.sthlp").read_text(encoding="utf-8")
-        self.assertIn("*! version 0.5.0 ", help_text)
+        self.assertIn("*! version 0.6.0 ", help_text)
         manifest = (PACKAGE_ROOT / "stdata360.pkg").read_text(encoding="utf-8")
-        self.assertIn("Pilot version 0.5.0.", manifest)
+        self.assertIn("Pilot version 0.6.0.", manifest)
 
     def test_own_return_codes_are_distinct_and_outside_stata_ranges(self) -> None:
         command = COMMAND_FILE.read_text(encoding="utf-8")
@@ -1129,6 +1131,403 @@ class ProgramTests(unittest.TestCase):
         with self.assertRaises(OSError):
             handoff.main(self.argv)
         self.assertFalse(list(self.root.glob("*.tmp")))
+
+
+@unittest.skipUnless(find_spec("py_xcore"), "py-xcore is needed")
+class ListingTests(unittest.TestCase):
+    special = '$3.00 `word\' "quoted" {txt}\tline\nend'
+    reference = "urn:sdmx:org.sdmx.infomodel.datastructure.Dataflow=A:F(1.0)"
+
+    def setUp(self):
+        from unittest.mock import Mock
+        from py_xcore import XcoreClient
+        from pysdmx.model import Dataflow
+
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.req, self.res, self.msg, self.data = [
+            Path(folder.name) / name for name in ("req", "res", "msg", "data")]
+        self.client = Mock(spec=XcoreClient)
+        self.factory = self.enterContext(patch.object(handoff, "make_client", return_value=self.client))
+        self.enterContext(patch.object(handoff, "read_pyxcore_install", return_value=("0.9.0", "", "")))
+        self.client.get_schema.return_value = self.structure()
+        self.client.get_availability.return_value = self.answer()
+        self.client.get_dataflows.return_value = [Dataflow(id="F", agency="A")]
+
+    def structure(self, ids=("03", "01", "02"), area="AREA", time="TIME_PERIOD",
+                  coded_time=False, agency="A", flow="F"):
+        from pysdmx.model import Code, Codelist, Component, Components, Concept, Role, Schema
+
+        def item(name, role, codes=None, label=None, **options):
+            if codes is not None:
+                entries = [Code(id=c, name=self.special if c == "01" else None,
+                                description="omit this") for c in codes]
+                options["local_codes"] = Codelist(id="C", agency="A", items=entries)
+            return Component(id=name, role=role, required=False, name=label,
+                             concept=Concept(id=name), **options)
+
+        return Schema(context="dataflow", agency=agency, id=flow, name=self.special,
+                      components=Components([
+                          item("STATUS", Role.ATTRIBUTE, ["A"], attachment_level="O"),
+                          item("VALUE", Role.MEASURE, ["X"]),
+                          item(area, Role.DIMENSION, ids, self.special),
+                          item("FREQ", Role.DIMENSION, ["Y", "Q"]),
+                          item("REF", Role.DIMENSION, local_enum_ref="Codelist=A:C(1.0)"),
+                          item(time, Role.DIMENSION, ["2020"] if coded_time else None),
+                      ]))
+
+    @staticmethod
+    def key(name, *values, **options):
+        from pysdmx.model import CubeKeyValue, CubeValue
+
+        return CubeKeyValue(name, [CubeValue(v) if isinstance(v, str) else v for v in values],
+                            **options)
+
+    def answer(self, entries=None, count=8, reference=None, included=True):
+        from pysdmx.model import (AvailabilityConstraint, ConstraintAttachment, CubeRegion,
+                                  CubeTimeRange, TimePeriodBoundary)
+
+        if entries is None:
+            period = CubeTimeRange(start_period=TimePeriodBoundary("2018-07-01T00:00:00.000"),
+                                   end_period=TimePeriodBoundary("2021-Q2", False))
+            entries = [self.key("FREQ", "Y"), self.key("TIME_PERIOD", time_range=period),
+                       self.key("AREA", "03", "01", "01")]
+        return AvailabilityConstraint(
+            constraint_attachment=ConstraintAttachment(None, dataflows=[reference or self.reference]),
+            cube_region=CubeRegion(entries, is_included=included), obs_count=count)
+
+    def run_listing(self, mode="describe", agency="A", flow="F", column="", all_codes="", failure=""):
+        import pandas as pd
+
+        self.factory.reset_mock()
+        self.client.reset_mock()
+        self.data.unlink(missing_ok=True)
+        fields = dict(TESTED, endpoint="https://x.invalid", agency=agency)
+        if mode == "describe":
+            fields.update(dataflow=flow, column=column, all=all_codes)
+        write_request(self.req, fields)
+        handoff.main([mode, *map(str, (self.req, self.res, self.msg, self.data))])
+        self.factory.assert_called_once_with(fields["endpoint"])
+        self.client.close.assert_called_once_with()
+        result = read_result(self.res)
+        text = self.msg.read_text()
+        self.assertEqual(result["failure"], failure, text)
+        self.assertEqual(result["status"], "error" if failure else "ok")
+        self.assertNotIn("text_measures", result)
+        self.assertNotIn("omit this", text)
+        if failure:
+            self.assertNotIn("message_lines", result)
+            self.assertNotIn("table_rows", result)
+            self.assertFalse(self.data.exists())
+            self.assertNotIn("key() or filters()", text)
+            return text
+        self.assertEqual(int(result["message_lines"]), len(text.splitlines()))
+        self.assertIn("{p2colset", text)
+        self.assertIn("{p2colreset}", text)
+        frame = pd.read_stata(self.data)
+        self.assertEqual((int(result["table_rows"]), int(result["table_columns"])), frame.shape)
+        names = (["agency", "dataflow", "version", "name"] if mode == "datasets" else
+                 ["code", "name", "has_data"] if column else
+                 ["column", "name", "role", "in_filters", "codes", "codes_with_data"])
+        self.assertEqual([result[f"name_{i}"] for i in range(1, len(names) + 1)], names)
+        self.assertEqual(list(frame), [f"v{i}" for i in range(1, len(names) + 1)])
+        frame.columns = names
+        for i, name in enumerate(names, 1):
+            if name in ("codes", "codes_with_data", "in_filters", "has_data"):
+                self.assertEqual(str(frame[name].dtype), "float64")
+                self.assertEqual(result[f"type_{i}"], "double")
+            else:
+                width = max(1, *(len(v.encode()) for v in frame[name]))
+                self.assertEqual(result[f"type_{i}"], f"str{width}")
+        self.frame = frame.astype(object).where(frame.notna(), None)
+        return text
+
+    def test_datasets_group_order_names_links_and_wildcards(self):
+        from pysdmx.model import Agency, Dataflow
+
+        self.client.get_dataflows.return_value = [
+            Dataflow(id="D", agency=Agency(id="B")),
+            Dataflow(id="Z", agency="A", version="2.0"),
+            Dataflow(id="A", agency="A", name=self.special, description="omit this"),
+            Dataflow(id="Z", agency="A", version="1.0")]
+        for agency in ("", "*", "A,B"):
+            text = self.run_listing("datasets", agency)
+            self.client.get_dataflows.assert_called_once_with(*(["A,B"] if agency == "A,B" else []))
+            self.client.get_schema.assert_not_called()
+            self.assertEqual(self.frame.values.tolist(), [["A", "A", "1.0", self.special],
+                             ["A", "Z", "1.0", ""], ["A", "Z", "2.0", ""], ["B", "D", "1.0", ""]])
+            self.assertEqual(text.count("Agency A"), 1)
+            self.assertLess(text.index("Agency A"), text.index("Agency B"))
+            self.assertIn('{stata "stdata360 describe, agency(A) dataflow(A)":A}', text)
+            self.assertIn('$3.00 `word\' "quoted" {c -(}txt{c )-} line end', text)
+            self.assertNotIn("stdata360 get", text)
+
+    def test_structure_and_get_example(self):
+        from unittest.mock import call
+
+        text = self.run_listing()
+        self.assertEqual(self.client.method_calls,
+                         [call.get_schema("A", "F"), call.get_availability("A", "F"), call.close()])
+        self.assertEqual(self.frame.values.tolist(), [
+            ["AREA", self.special, "dimension", 1, 3, 2], ["FREQ", "", "dimension", 1, 2, 1],
+            ["REF", "", "dimension", 0, None, None], ["TIME_PERIOD", "", "dimension", 0, None, None],
+            ["VALUE", "", "measure", 1, 1, None], ["STATUS", "", "attribute", 1, 1, None]])
+        self.assertIn("3 codes, with data: 2, filters(): yes", text)
+        self.assertIn("no code list, filters(): no", text)
+        self.assertIn("attribute", text)
+        self.assertIn("measure", text)
+        self.assertIn("not reported", text)
+        self.assertIn("from 2018-07-01 before 2021-Q2", text)
+        self.assertIn("start() and end()", text)
+        for name in ("AREA", "FREQ", "VALUE", "STATUS"):
+            self.assertIn('{stata "stdata360 describe, agency(A) dataflow(F) column('
+                          + name + ')":' + name + '}', text)
+        self.assertEqual(text.count("{stata "), 4)
+        self.assertIn("do-file", text)
+        self.assertIn("stdata360 get, ///\n    agency(A) ///\n    dataflow(F) ///\n"
+                      "    filters( ///\n        AREA=<code> ///\n        FREQ=Y ///\n    )\n", text)
+        self.assertIn("REF is left out. All its categories come back.", text)
+        self.assertIn("TIME_PERIOD is left out. All periods come back, unless you add start() or end().", text)
+        # Stata breaks a long plain line anywhere, so every sentence must wrap.
+        for line in text.splitlines():
+            if ". " in line and "{p2col" not in line:
+                self.assertRegex(line, r"^\{p 0 2 2\}.*\{p_end\}$")
+        self.assertIn("measure, 1 code, with data", text)
+        self.assertIn("combination of codes may have none", text)
+        with self.assertRaisesRegex(handoff.GetFailure, "replace each <code>"):
+            handoff.download(**dict(REQUEST, key="", filters="AREA=<code> FREQ=Y"))
+        self.client.get_data.assert_not_called()
+
+    def test_filter_rule_shared_for_all_roles_and_coded_time(self):
+        structure = self.structure(coded_time=True)
+        self.client.get_schema.return_value = structure
+        self.client.get_availability.return_value = self.answer([
+            self.key("AREA", "01"), self.key("FREQ", "Y"), self.key("TIME_PERIOD", "2020")])
+        self.run_listing()
+        self.assertEqual(self.frame.in_filters.tolist(), [1, 1, 0, 0, 1, 1])
+        for name, allowed in zip(self.frame.column, self.frame.in_filters, strict=True):
+            if allowed:
+                handoff.check_filter_columns({name: ["X"]}, structure, "F")
+            else:
+                with self.assertRaises(handoff.GetFailure):
+                    handoff.check_filter_columns({name: ["X"]}, structure, "F")
+        self.assertNotIn("filters(TIME_PERIOD=", self.run_listing(column="TIME_PERIOD"))
+
+    def test_codes_default_all_and_unknown_for_other_roles(self):
+        self.client.get_availability.return_value = self.answer(count=None)
+        text = self.run_listing(column="AREA")
+        self.assertEqual(self.frame.values.tolist(), [["01", self.special, 1], ["03", "", 1]])
+        self.assertIn('$3.00 `word\' "quoted" {c -(}txt{c )-} line end', text)
+        self.assertIn("filters(AREA=01)", text)
+        self.assertIn("combination of codes may have none", text)
+        text = self.run_listing(column="AREA", all_codes="1")
+        self.assertEqual(self.frame.values.tolist(), [["01", self.special, 1], ["02", "", 0],
+                                                     ["03", "", 1]])
+        self.assertIn("(no data)", text)
+        self.assertIn("(has data)", text)
+        for name in ("VALUE", "STATUS"):
+            text = self.run_listing(column=name)
+            self.assertEqual(self.frame.has_data.tolist(), [None])
+            self.assertIn("not reported", text)
+            self.assertNotIn("Example:", text)
+
+    def test_unknown_column_or_no_list_precedes_availability(self):
+        for name in ("area", "REF", "TIME_PERIOD"):
+            text = self.run_listing(column=name, failure="request_refused")
+            self.client.get_availability.assert_not_called()
+            if name == "area":
+                for existing in ("AREA", "FREQ", "REF", "TIME_PERIOD", "VALUE", "STATUS"):
+                    self.assertIn(existing, text)
+            else:
+                self.assertIn("no list of codes", text)
+            self.assertEqual("start() and end()" in text, name == "TIME_PERIOD")
+
+    def test_count_zero_and_unavailable_are_distinct(self):
+        from py_xcore import ServiceError
+
+        for unknown in (False, True):
+            self.client.get_availability.return_value = self.answer([], count=0)
+            self.client.get_availability.side_effect = (
+                ServiceError("down", url="https://x.invalid/availability/F", status_code=404)
+                if unknown else None)
+            for column in ("", "AREA"):
+                text = self.run_listing(column=column)
+                expected = None if unknown else 0
+                if column:
+                    self.assertEqual(self.frame.code.tolist(), ["01", "02", "03"])
+                    self.assertEqual(self.frame.has_data.tolist(), [expected] * 3)
+                else:
+                    self.assertEqual(self.frame.codes_with_data.tolist(), [expected] * 2 + [None] * 4)
+                self.assertIn("not known" if unknown else "reports no data", text)
+                if unknown:
+                    self.assertIn("may have none yet", text)
+                self.assertNotIn("stdata360 get", text)
+                self.assertNotIn("Example:", text)
+
+    def test_other_errors_are_failures(self):
+        from py_xcore import QueryError, ServiceError
+
+        for method, path, status, failure in [
+            ("get_schema", "availability/F", 404, "request_refused"),
+            ("get_availability", "structure/F?x=/availability/", 404, "request_refused"),
+            ("get_availability", "availability/F", 503, "download_failed"),
+            ("get_availability", "availability/F", 400, "request_refused"),
+            ("get_schema", "structure/F", 200, "download_failed"),
+            ("get_schema", "structure/F", None, "request_refused"),
+        ]:
+            target = getattr(self.client, method)
+            target.side_effect = (ServiceError("{bad}", url="https://x.invalid/" + path,
+                                               status_code=status) if status else QueryError("{bad}"))
+            text = self.run_listing(failure=failure)
+            self.assertNotIn("issue 60", text)
+            self.assertIn("{c -(}bad{c )-}", text)
+            target.side_effect = None
+
+    def test_list_failures_with_and_without_agency(self):
+        from py_xcore import QueryError, ServiceError
+
+        for agency in ("", "*", "X"):
+            for status in (404, 200, 400, None):
+                self.client.get_dataflows.side_effect = (
+                    ServiceError("unrelated login page", url="https://x.invalid/structure/dataflow",
+                                 status_code=status) if status else QueryError("invalid agency"))
+                failure = ("download_failed" if status == 200 else "no_data"
+                           if status == 404 and agency != "X" else "request_refused")
+                text = self.run_listing("datasets", agency, failure=failure)
+                self.assertNotIn("dataflow()", text)
+                if status == 404 and agency == "X":
+                    self.assertIn("no such agency", text)
+                    self.assertIn("or it has no datasets", text)
+                    self.assertIn("capital letters", text)
+                elif status == 404:
+                    self.assertIn("service lists no datasets", text)
+                elif status == 200:
+                    self.assertIn("py-xcore could not read the list", text)
+                    self.assertIn("One incomplete entry can cause this (py-xcore issue 60)", text)
+                    self.assertIn("stdata360 describe" if agency == "X" else "one agency with agency()", text)
+                else:
+                    self.assertIn("agency()", text)
+            self.client.get_dataflows.side_effect = None
+            self.client.get_dataflows.return_value = []
+            self.assertIn("service lists no datasets", self.run_listing("datasets", agency, failure="no_data"))
+
+    def test_bad_availability_never_becomes_unknown_or_zero(self):
+        from datetime import datetime
+        from pysdmx.model import CubeValue
+
+        area, freq = self.key("AREA", "01"), self.key("FREQ", "Y")
+        valid = [area, freq]
+        bad = [self.answer(valid, included=False), self.answer([], count=0, included=False),
+               self.answer(valid, count=0), self.answer(valid, count=-1),
+               self.answer([self.key("AREA", "01", "02"), freq], count=1),
+               self.answer([], count=1), self.answer([], count=None), self.answer([area]),
+               self.answer([area, freq, area]), self.answer([self.key("AREA"), freq]),
+               self.answer([self.key("AREA", " "), freq])]
+        for ref in ("B:F(1.0)", "A:G(1.0)", "A:F(2.0)"):
+            bad.append(self.answer(reference=self.reference.replace("A:F(1.0)", ref)))
+        for key in ("valid_from", "valid_to"):
+            date = {key: datetime(2020, 1, 1)}
+            bad.extend([self.answer([self.key("AREA", "01", **date), freq]),
+                        self.answer([self.key("AREA", CubeValue("01", **date)), freq])])
+        for answer in bad:
+            with self.subTest(answer=answer):
+                self.client.get_availability.return_value = answer
+                self.assertIn("unusable answer", self.run_listing(failure="download_failed"))
+
+    def test_single_bound_other_time_column(self):
+        from pysdmx.model import CubeTimeRange, TimePeriodBoundary
+
+        for keyword, expected in [("before_period", "through"), ("after_period", "from")]:
+            self.client.get_schema.return_value = self.structure(time="DATE")
+            period = CubeTimeRange(**{keyword: TimePeriodBoundary("2020-03")})
+            self.client.get_availability.return_value = self.answer([
+                self.key("AREA", "01"), self.key("FREQ", "Y"), self.key("DATE", time_range=period)])
+            text = self.run_listing()
+            self.assertIn(f"Period with data (DATE): {expected} 2020-03.", text)
+            self.assertNotIn("start()", text)
+            self.assertNotIn("end()", text)
+
+    def test_outside_codes_are_shown_but_never_suggested(self):
+        for codes in (("00",), ("00", "01")):
+            self.client.get_availability.return_value = self.answer([
+                self.key("AREA", *codes), self.key("FREQ", "Y")])
+            text = self.run_listing()
+            self.assertNotIn("AREA=00", text)
+            self.assertIn("outside the official list", text)
+            for flag in ("", "1"):
+                text = self.run_listing(column="AREA", all_codes=flag)
+                self.assertEqual(self.frame.values.tolist()[0], ["00", "", 1])
+                self.assertIn("filters() refuses this code", text)
+                self.assertNotIn("AREA=00", text)
+                if len(codes) > 1:
+                    self.assertIn("filters(AREA=01)", text)
+
+    def test_unsafe_parts_are_plain_text(self):
+        from pysdmx.model import Dataflow
+
+        for part in ("x}", "A B", "é", "A\n", "A$"):
+            for agency, flow in ((part, "F"), ("A", part)):
+                self.client.get_dataflows.return_value = [Dataflow(id=flow, agency=agency)]
+                self.assertNotIn("{stata ", self.run_listing("datasets"))
+                self.client.get_schema.return_value = self.structure(agency=agency, flow=flow)
+                self.client.get_availability.return_value = self.answer(
+                    reference=self.reference.replace("A:F", f"{agency}:{flow}"))
+                text = self.run_listing(agency=agency, flow=flow)
+                self.assertNotIn("{stata ", text)
+                self.assertNotIn("stdata360 get", text)
+            self.client.get_schema.return_value = self.structure(ids=[part])
+            self.client.get_availability.return_value = self.answer([
+                self.key("AREA", part), self.key("FREQ", "Y")])
+            self.assertNotIn("stdata360 get", self.run_listing())
+            self.assertNotIn("Example:", self.run_listing(column="AREA"))
+            self.client.get_schema.return_value = self.structure(area=part)
+            self.client.get_availability.return_value = self.answer([
+                self.key(part, "01"), self.key("FREQ", "Y")])
+            text = self.run_listing()
+            self.assertNotIn("column(" + part, text)
+            self.assertNotIn("stdata360 get", text)
+
+    def test_screen_cap_does_not_shorten_the_table(self):
+        for n in (300, 301):
+            ids = [f"C{i:03}" for i in range(n)]
+            self.client.get_schema.return_value = self.structure(ids=ids)
+            self.client.get_availability.return_value = self.answer([
+                self.key("AREA", *ids), self.key("FREQ", "Y")], count=n)
+            text = self.run_listing(column="AREA")
+            self.assertEqual(self.frame.code.tolist(), ids)
+            self.assertEqual(text.count("{p2col:"), 300)
+            self.assertEqual("1 more code. Use frame() to keep them all." in text, n == 301)
+
+    def test_missing_setup_and_unexpected_failure(self):
+        with patch.object(handoff, "read_pyxcore_install", return_value=("0.8.0", "", "")):
+            write_request(self.req, dict(TESTED, endpoint="x", agency="A"))
+            handoff.main(["datasets", *map(str, (self.req, self.res, self.msg, self.data))])
+            self.assertEqual(read_result(self.res)["failure"], "pyxcore_untested")
+            self.factory.assert_not_called()
+        self.client.get_schema.side_effect = KeyError("defect")
+        with self.assertRaises(KeyError):
+            self.run_listing()
+        self.client.close.assert_called_once_with()
+
+    def test_unusable_structure_and_impossible_copy(self):
+        from pysdmx.model import Dataflow
+
+        for bad in (schema(), self.structure(agency="wrong")):
+            self.client.get_schema.return_value = bad
+            self.run_listing(failure="download_failed")
+            self.client.get_availability.assert_not_called()
+        self.client.get_dataflows.return_value = [Dataflow(id="X", agency="A", name="x" * 2046)]
+        self.run_listing("datasets", failure="transfer_failed")
+
+    def test_bad_requests_never_start_a_client(self):
+        fields = dict(TESTED, endpoint="x", agency="A", dataflow="F", column="AREA", all="1")
+        for mode, invalid in [("describe", dict(fields, all="all")),
+                              ("describe", dict(fields, extra="")),
+                              ("datasets", fields), ("describe", TESTED)]:
+            write_request(self.req, invalid)
+            with self.assertRaises(ValueError):
+                handoff.main([mode, *map(str, (self.req, self.res, self.msg, self.data))])
+        self.factory.assert_not_called()
 
 
 class StataTextTests(unittest.TestCase):

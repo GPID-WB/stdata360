@@ -1,7 +1,8 @@
 """Python handoff for the Stata command stdata360.
 
 Stata runs this file as a separate program. Only py-xcore contacts Data360.
-The result file tells Stata when the messages and data are ready to read.
+Python builds the dataset, column and code listings and checks downloaded
+values. The result file tells Stata when the messages and data are ready.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from importlib.metadata import PackageNotFoundError, distribution
 from typing import Any
 
 # Must equal the version of stdata360.ado. The command compares the two.
-HANDOFF_VERSION = "0.5.0"
+HANDOFF_VERSION = "0.6.0"
 
 PYXCORE_MODULE = "py_xcore"
 PYXCORE_DISTRIBUTION = "py-xcore"
@@ -144,7 +145,7 @@ def assess_setup(
 # ---- Download and transfer (stdata360 get) ----------------------------------
 
 class GetFailure(Exception):
-    """A planned failure of ``stdata360 get``.
+    """A planned failure while listing or downloading data.
 
     Attributes:
         failure: The identifier that names the return code in Stata.
@@ -193,7 +194,7 @@ def make_client(endpoint: str) -> Any:
     return XcoreClient(endpoint)
 
 
-def download_failure(error: Exception, *, agency: str, dataflow: str) -> GetFailure:
+def download_failure(error: Exception, *, agency: str, dataflow: str, mode: str = "get") -> GetFailure:
     """Classify a PyXcoreError without Stata. Several 4xx answers share a class."""
     from py_xcore import QueryError, ServiceError, UnknownCodeError
 
@@ -206,6 +207,13 @@ def download_failure(error: Exception, *, agency: str, dataflow: str) -> GetFail
             "  Codes must match exactly, including capital letters.", detail,
         ])
     selection = "key() or filters(), start() and end()"
+    if mode != "get":
+        selection = "agency()" if mode == "datasets" else "agency() and dataflow()"
+        if isinstance(error, QueryError):
+            return GetFailure("request_refused", "query", [
+                refused, f"  Check {selection}. Names must match exactly, including capital letters.",
+                detail,
+            ])
     if isinstance(error, QueryError):
         return GetFailure("request_refused", "query", [
             refused, "  py-xcore refused the request before sending it. "
@@ -220,12 +228,28 @@ def download_failure(error: Exception, *, agency: str, dataflow: str) -> GetFail
 
     status = error.status_code
     structure = "/structure/" in error.url.partition("?")[0]
+    if mode == "datasets":
+        if status == 404 and agency:
+            return GetFailure("request_refused", "agency", [
+                f"stdata360: no such agency ({agency}), or it has no datasets.",
+                "  Names must match exactly, including capital letters.", detail,
+            ])
+        if status == 404:
+            return no_datasets()
+        if status == 200:
+            hint = ("Try a known dataset with stdata360 describe." if agency else
+                    "Try one agency with agency().")
+            return GetFailure("download_failed", "unreadable", [
+                "stdata360: py-xcore could not read the list of datasets.",
+                "  One incomplete entry can cause this (py-xcore issue 60).",
+                f"  {hint}", detail,
+            ])
     if status == 404:
         message = (f"Data360 has no dataset {dataflow} in agency {agency}." if structure else
                    f"The service found nothing for this request. Check {selection}.")
         return GetFailure("request_refused", "not_found", [refused, f"  {message}", detail])
     if status == 400:
-        options = "agency() and dataflow()" if structure else selection
+        options = "agency() and dataflow()" if structure and mode == "get" else selection
         return GetFailure("request_refused", "bad_request", [
             refused, f"  The service did not accept the request. Check {options}.", detail,
         ])
@@ -247,6 +271,10 @@ def parse_filters(text: str) -> dict[str, list[str]]:
         "stdata360: filters() needs each name once, followed by = and one or more codes.",
         "  Use plain codes without quotes or operators. Example: filters(AREA=A B, GROUP=C).",
     ])
+    if re.search(r"(?:^|[=,\s])<code>(?:$|[,\s])", text):
+        raise GetFailure("request_refused", "placeholder", [
+            "stdata360: replace each <code> in filters() with a code from stdata360 describe.",
+        ])
     words = text.replace(",", " ").replace("=", " = ").split()
     if not words or '"' in text:
         raise invalid
@@ -274,17 +302,29 @@ def parse_filters(text: str) -> dict[str, list[str]]:
     return filters
 
 
+def code_list(item: Any) -> Any:
+    """A reference alone gives py-xcore no codes to check."""
+    from pysdmx.model import Codelist
+
+    codes = item.enumeration
+    return codes if isinstance(codes, Codelist) else None
+
+
+def in_filters(item: Any) -> bool:
+    return item.id != "TIME_PERIOD" and code_list(item) is not None
+
+
 def check_filter_columns(filters: dict[str, list[str]], structure: Any, dataflow: str) -> None:
     """Refuse a filter on a column without a list of codes.
 
     py-xcore checks codes only against such a list. In any other column, a
     typing mistake (such as a forgotten =) would change the request in silence.
     """
-    from pysdmx.model import Codelist, Schema
+    from pysdmx.model import Schema
 
     if not isinstance(structure, Schema):
         return  # check_table refuses the table.
-    listed = {item.id for item in structure.components if isinstance(item.enumeration, Codelist)}
+    listed = {item.id for item in structure.components if in_filters(item)}
     for name in filters:
         if name not in listed:
             raise GetFailure("request_refused", "uncoded_filter", [
@@ -492,6 +532,305 @@ def stata_text(text: str) -> str:
     return text.translate({ord("{"): "{c -(}", ord("}"): "{c )-}"})
 
 
+# ---- Datasets, columns and codes --------------------------------------------
+
+def screen(text: str) -> str:
+    """Keep the original in the table, but one item per line on screen."""
+    return stata_text(re.sub(r"\r\n|[\r\n\t]", " ", text))
+
+
+def safe(*parts: str) -> bool:
+    return all(re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in parts)
+
+
+def describe_link(label: str, agency: str, flow: str, column: str = "") -> str:
+    parts = [agency, flow] + ([column] if column else [])
+    if not safe(*parts):
+        return screen(label)
+    command = f"stdata360 describe, agency({screen(agency)}) dataflow({screen(flow)})"
+    if column:
+        command += f" column({screen(column)})"
+    return '{stata "' + command + '":' + screen(label) + '}'
+
+
+def sentence(text: str) -> str:
+    """Let Stata wrap a sentence between words. A plain line breaks anywhere."""
+    return "{p 0 2 2}" + text + "{p_end}"
+
+
+def pair(label: str, detail: str) -> str:
+    return "{p2col:" + label + "}" + detail + "{p_end}"
+
+
+TWO_COLUMNS = "{p2colset 3 24 26 2}{...}"
+END_COLUMNS = "{p2colreset}{...}"
+COMBINATIONS = sentence("Each reported code has data somewhere in the dataset. "
+                        "A combination of codes may have none.")
+
+
+def no_datasets() -> GetFailure:
+    return GetFailure("no_data", "no_datasets", ["stdata360: the service lists no datasets."])
+
+
+def datasets(client: Any, agency: str) -> tuple[list[Column], list[str]]:
+    flows = client.get_dataflows(agency) if agency else client.get_dataflows()
+    if not flows:
+        raise no_datasets()
+    rows = sorted((getattr(f.agency, "id", f.agency), f.id, f.version, f.name or "")
+                  for f in flows)
+    lines = ["Select a dataset to describe its latest version.", TWO_COLUMNS]
+    previous = None
+    for owner, flow, version, name in rows:
+        if owner != previous:
+            lines.append("Agency " + screen(owner))
+            previous = owner
+        lines.append(pair(describe_link(flow, owner, flow), f"{screen(name)} ({screen(version)})"))
+    lines.append(END_COLUMNS)
+    return listing_columns(("agency", "dataflow", "version", "name"), rows), lines
+
+
+def listing_columns(names: tuple[str, ...], rows: list[tuple], numbers: int = 0) -> list[Column]:
+    """Only the last 'numbers' columns hold numbers. Keep numeric codes as text."""
+    columns = []
+    for i, name in enumerate(names):
+        cells = [row[i] for row in rows]
+        if i < len(names) - numbers:
+            columns.append(text_column(name, cells, None, False))
+        else:
+            columns.append(Column(name, "double", cells))
+    return columns
+
+
+def invalid_answer(reason: str) -> GetFailure:
+    return GetFailure("download_failed", "availability", [
+        "stdata360: Data360 returned an unusable answer about which codes hold data.",
+        "  " + reason,
+    ])
+
+
+def period_line(name: str, period: Any) -> str:
+    bounds = []
+    for bound, inclusive, exclusive in (
+        (period.start_period or period.after_period, "from", "after"),
+        (period.end_period or period.before_period, "through", "before"),
+    ):
+        if bound is not None:
+            # A clock time after a full date says nothing about yearly data.
+            date = re.sub(r"^(\d{4}-\d{2}-\d{2})T.*$", r"\1", bound.period)
+            bounds.append((inclusive if bound.is_inclusive else exclusive) + " " + screen(date))
+    hint = " Use start() and end() to select dates." if name == "TIME_PERIOD" else ""
+    return sentence(f"Period with data ({screen(name)}): {' '.join(bounds)}.{hint}")
+
+
+@dataclass(frozen=True)
+class Availability:
+    # Missing answers have no counts. A confirmed empty dataset has empty sets.
+    codes: dict[str, set[str]]
+    period: str = ""
+    note: str = ""
+
+
+def availability(client: Any, schema: Any) -> Availability:
+    from py_xcore import ServiceError
+
+    try:
+        answer = client.get_availability(schema.agency, schema.id)
+    except ServiceError as error:
+        if error.status_code != 404 or "/availability/" not in error.url.partition("?")[0]:
+            raise
+        return Availability({}, note="Availability not known. Data360 does not say which codes "
+                            "hold data. The dataset may have none yet.")
+
+    reference = ("urn:sdmx:org.sdmx.infomodel.datastructure.Dataflow="
+                 f"{schema.agency}:{schema.id}({schema.version})")
+    region = answer.cube_region
+    if answer.reference != reference or not region.is_included:
+        raise invalid_answer("The answer is for another dataset or excludes the listed codes.")
+    coded = {c.id for c in schema.components.dimensions if code_list(c) is not None}
+    count = answer.obs_count
+    if count == 0 and not region.key_values:
+        return Availability({name: set() for name in coded},
+                            note="Data360 reports no data for this dataset.")
+    seen = set()
+    codes = {}
+    period = ""
+    for entry in region.key_values:
+        if entry.id in seen or entry.valid_from is not None or entry.valid_to is not None:
+            raise invalid_answer("A column is repeated or limited to certain dates.")
+        seen.add(entry.id)
+        if entry.time_range is not None:
+            if period:
+                raise invalid_answer("More than one period was reported.")
+            period = period_line(entry.id, entry.time_range)
+            continue
+        values = set()
+        for item in entry.values:
+            if not item.value.strip() or item.valid_from is not None or item.valid_to is not None:
+                raise invalid_answer("A code is blank or limited to certain dates.")
+            values.add(item.value)
+        if not values or (count is not None and count < len(values)):
+            raise invalid_answer("The reported codes are empty or disagree with the row count.")
+        codes[entry.id] = values
+    if not coded.issubset(codes) or (not codes and not count) or (count is not None and count < 1):
+        raise invalid_answer("The codes or row count are missing or inconsistent.")
+    return Availability({name: codes[name] for name in coded}, period)
+
+
+def codes_table(item: Any, answer: Availability, show_all: bool) -> tuple[list[Column], list[str]]:
+    official = {code.id: code.name or "" for code in code_list(item).codes}
+    active = answer.codes.get(item.id)
+    selected = set(official) if show_all or not active else set()
+    selected.update(active or ())
+    if not selected:
+        raise GetFailure("no_data", "empty_codes", ["stdata360: the list of codes is empty."])
+    rows = [(code, official.get(code, ""), None if active is None else int(code in active))
+            for code in sorted(selected)]
+    lines = [f"Codes for {screen(item.id)}"]
+    if answer.note:
+        lines.append(sentence(answer.note))
+    if active is None:
+        lines.append(sentence("Official list. Data360 has not reported which of these codes "
+                              "hold data."))
+    elif not active:
+        lines.append("Showing the official list.")
+    else:
+        noun = "code" if len(active) == 1 else "codes"
+        lines.append(f"Data360 reports {len(active)} {noun} with data.")
+    lines.append(TWO_COLUMNS)
+    for code, name, flag in rows[:300]:
+        mark = ""
+        if code not in official:
+            mark = "Outside the official list. filters() refuses this code."
+        elif show_all and flag is not None:
+            mark = "(has data)" if flag else "(no data)"
+        lines.append(pair(screen(code), " ".join(filter(None, (screen(name), mark)))))
+    lines.append(END_COLUMNS)
+    if len(rows) > 300:
+        left = len(rows) - 300
+        noun = "code" if left == 1 else "codes"
+        lines.append(f"{left} more {noun}. Use frame() to keep them all.")
+    if active:
+        lines.append(COMBINATIONS)
+        example = next((c for c in sorted(active.intersection(official)) if safe(c)), None)
+        if in_filters(item) and example and safe(item.id):
+            lines.append(f"Example: filters({screen(item.id)}={screen(example)})")
+    return listing_columns(("code", "name", "has_data"), rows, 1), lines
+
+
+def get_example(schema: Any, answer: Availability) -> list[str]:
+    if answer.note or not safe(schema.agency, schema.id):
+        return []
+    choices, omitted = [], []
+    for item in schema.components.dimensions:
+        if not in_filters(item):
+            omitted.append(item.id)
+            continue
+        active = answer.codes[item.id]
+        if not safe(item.id) or not any(c.id in active for c in code_list(item).codes):
+            return []
+        code = "<code>"
+        if len(active) == 1:
+            code = next(iter(active))
+            if not safe(code):
+                return []
+        choices.append(f"{screen(item.id)}={screen(code)}")
+    if not choices or len(" ".join(choices)) > 5000:
+        return []
+    lines = [sentence("Copy into a do-file. Replace each <code> with a code that holds data."),
+             "stdata360 get, ///", f"    agency({screen(schema.agency)}) ///",
+             f"    dataflow({screen(schema.id)}) ///", "    filters( ///",
+             *(f"        {choice} ///" for choice in choices), "    )"]
+    for name in omitted:
+        back = ("All periods come back, unless you add start() or end()."
+                if name == "TIME_PERIOD" else "All its categories come back.")
+        lines.append(sentence(f"{screen(name)} is left out. {back}"))
+    return lines
+
+
+def describe(client: Any, agency: str, flow: str, column: str,
+             show_all: bool) -> tuple[list[Column], list[str]]:
+    schema = client.get_schema(agency, flow)
+    if (schema.agency, schema.id) != (agency, flow) or not schema.components:
+        raise invalid_answer("The dataset structure is missing or for another dataset.")
+    components = schema.components
+    ordered = [*components.dimensions, *components.measures, *components.attributes]
+    if column:
+        item = next((c for c in ordered if c.id == column), None)
+        if item is None:
+            raise GetFailure("request_refused", "unknown_column", [
+                f"stdata360: no column named {column}. Available columns:",
+                *(f"  {c.id}" for c in ordered),
+            ])
+        if code_list(item) is None:
+            hint = " Use start() and end() instead." if column == "TIME_PERIOD" else ""
+            raise GetFailure("request_refused", "no_codes", [
+                f"stdata360: {column} has no list of codes.{hint}",
+            ])
+    answer = availability(client, schema)
+    if column:
+        return codes_table(item, answer, show_all)
+
+    rows = []
+    lines = [sentence(f"{screen(agency)}  {screen(flow)}  {screen(schema.name or '')}")]
+    if answer.note:
+        lines.append(sentence(answer.note))
+    lines.extend([sentence("Columns in key order, then measures and attributes. "
+                           "Counts reported by Data360."), TWO_COLUMNS])
+    for item in ordered:
+        role = item.role.name.lower()
+        official = code_list(item)
+        active = answer.codes.get(item.id)
+        total = None if official is None else len(official.codes)
+        known = None if active is None else len(active)
+        rows.append((item.id, item.name or "", role, int(in_filters(item)), total, known))
+        label = screen(item.id)
+        info = "no code list"
+        if official is not None:
+            label = describe_link(item.id, agency, flow, item.id)
+            count = "not reported" if known is None else str(known)
+            info = f"{total} {'code' if total == 1 else 'codes'}, with data: {count}"
+            if active and active.difference(c.id for c in official.codes):
+                info += ". filters() refuses codes outside the official list"
+        accepts = "yes" if in_filters(item) else "no"
+        details = f"{role}, {info}, filters(): {accepts}"
+        lines.append(pair(label, (screen(item.name) + ". " if item.name else "") + details))
+    lines.append(END_COLUMNS)
+    if answer.period:
+        lines.append(answer.period)
+    if answer.codes and not answer.note:
+        lines.append(COMBINATIONS)
+    lines.extend(get_example(schema, answer))
+    return listing_columns(("column", "name", "role", "in_filters", "codes", "codes_with_data"),
+                           rows, 3), lines
+
+
+def listing(mode: str, request: dict[str, str], path: Path) -> tuple[dict[str, str], list[str]]:
+    from py_xcore import PyXcoreError
+
+    agency = request["agency"]
+    flow = request.get("dataflow", "")
+    if mode == "datasets" and agency == "*":
+        agency = ""
+    try:
+        client = make_client(request["endpoint"])
+        try:
+            if mode == "datasets":
+                columns, lines = datasets(client, agency)
+            else:
+                columns, lines = describe(client, agency, flow, request["column"], bool(request["all"]))
+        finally:
+            client.close()
+    except PyXcoreError as error:
+        raise download_failure(error, agency=agency, dataflow=flow, mode=mode) from error
+    write_table(path, columns)
+    result = {"table_rows": str(len(columns[0].cells)), "table_columns": str(len(columns)),
+              "message_lines": str(len(lines))}
+    for i, column in enumerate(columns, 1):
+        result[f"name_{i}"] = column.name
+        result[f"type_{i}"] = column.kind
+    return result, lines
+
+
 SETTINGS = ("tested_python", "tested_pyxcore_version", "tested_pyxcore_commit",
             "tested_pyxcore_archive")
 OPTIONS = ("endpoint", "agency", "dataflow", "key", "filters", "start", "end")
@@ -499,11 +838,17 @@ OPTIONS = ("endpoint", "agency", "dataflow", "key", "filters", "start", "end")
 
 def read_request(mode: str, path: Path) -> dict[str, str]:
     """Require the exact fields, including a terminator after the last value."""
-    names = {"check": SETTINGS, "get": SETTINGS + OPTIONS}[mode]
+    names = SETTINGS + {
+        "check": (), "get": OPTIONS, "datasets": ("endpoint", "agency"),
+        "describe": ("endpoint", "agency", "dataflow", "column", "all"),
+    }[mode]
     parts = path.read_bytes().decode("utf-8").split("\0")
     if parts.pop() != "" or len(parts) != 2 * len(names) or tuple(parts[::2]) != names:
         raise ValueError("Incomplete or invalid stdata360 request")
-    return dict(zip(names, parts[1::2], strict=True))
+    request = dict(zip(names, parts[1::2], strict=True))
+    if mode == "describe" and request["all"] not in ("", "1"):
+        raise ValueError("Invalid all flag")
+    return request
 
 
 def get_table(request: dict[str, str], path: Path) -> tuple[dict[str, str], list[str]]:
@@ -547,9 +892,12 @@ def main(argv: list[str]) -> None:
             pyxcore_commit=commit, pyxcore_url=url, **{key: request[key] for key in SETTINGS},
         )
         result.update(failure=assessment.failure, warning=assessment.warning, note=assessment.note)
-        if mode == "get" and not assessment.failure:
+        if mode != "check" and not assessment.failure:
             try:
-                fields, lines = get_table(request, Path(data_file))
+                if mode == "get":
+                    fields, lines = get_table(request, Path(data_file))
+                else:
+                    fields, lines = listing(mode, request, Path(data_file))
                 result.update(fields)
             except GetFailure as error:
                 result["failure"] = error.failure
@@ -557,7 +905,11 @@ def main(argv: list[str]) -> None:
 
     if result["failure"]:
         result["status"] = "error"
-    Path(message_file).write_text("".join(stata_text(line) + "\n" for line in lines),
+    # Successful listings already separate literal text from Stata formatting.
+    if mode == "get" or result["failure"]:
+        escape = screen if mode in ("datasets", "describe") else stata_text
+        lines = [escape(line) for line in lines]
+    Path(message_file).write_text("".join(line + "\n" for line in lines),
                                   encoding="utf-8")
     path = Path(result_file)
     pending = path.with_name(path.name + ".tmp")
