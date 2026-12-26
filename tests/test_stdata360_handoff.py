@@ -1294,8 +1294,9 @@ class ListingTests(unittest.TestCase):
                 self.assertRegex(line, r"^\{p 0 2 2\}.*\{p_end\}$")
         self.assertIn("measure, 1 code, with data", text)
         self.assertIn("combination of codes may have none", text)
-        with self.assertRaisesRegex(handoff.GetFailure, "replace each <code>"):
-            handoff.download(**dict(REQUEST, key="", filters="AREA=<code> FREQ=Y"))
+        for filters in ("AREA=<code> FREQ=Y", "FREQ=Y AREA=<code>"):
+            with self.assertRaisesRegex(handoff.GetFailure, "replace each <code>"):
+                handoff.download(**dict(REQUEST, key="", filters=filters))
         self.client.get_data.assert_not_called()
 
     def test_filter_rule_shared_for_all_roles_and_coded_time(self):
@@ -1312,6 +1313,40 @@ class ListingTests(unittest.TestCase):
                 with self.assertRaises(handoff.GetFailure):
                     handoff.check_filter_columns({name: ["X"]}, structure, "F")
         self.assertNotIn("filters(TIME_PERIOD=", self.run_listing(column="TIME_PERIOD"))
+        # The service answers with a period, not with codes, for this column.
+        self.client.get_availability.return_value = self.answer()
+        self.assertIn("Period with data (TIME_PERIOD): from 2018-07-01", self.run_listing())
+        self.assertEqual(self.frame.codes_with_data.tolist(), [2, 1, None, None, None, None])
+        self.run_listing(column="TIME_PERIOD")
+        self.assertEqual(self.frame.values.tolist(), [["2020", "", None]])
+
+    def test_only_a_real_code_list_counts(self):
+        from pysdmx.model import Codelist, Hierarchy
+
+        for kind, listed in ((Codelist, True), (Hierarchy, False)):
+            item = SimpleNamespace(id="AREA", enumeration=kind(id="C", agency="A"))
+            self.assertEqual(handoff.in_filters(item), listed)
+
+    def test_codes_reported_for_other_columns_stay_unknown(self):
+        self.client.get_availability.return_value = self.answer([
+            self.key("AREA", "01"), self.key("FREQ", "Y"), self.key("REF", "R"),
+            self.key("VALUE", "X"), self.key("STATUS", "A")])
+        self.run_listing()
+        self.assertEqual(self.frame.codes_with_data.tolist(), [1, 1, None, None, None, None])
+
+    def test_screen_keeps_one_item_on_one_line(self):
+        self.assertEqual(handoff.screen("a\rb\r\nc\td\ne"), "a b c d e")
+
+    def test_long_code_never_breaks_the_example(self):
+        for width, shown in ((59, True), (60, False)):
+            code = "C" * width
+            self.client.get_schema.return_value = self.structure(ids=[code])
+            self.client.get_availability.return_value = self.answer([
+                self.key("AREA", code), self.key("FREQ", "Y")])
+            text = self.run_listing()
+            self.assertIn(f"        AREA={code if shown else '<code>'} ///\n", text)
+            example = text[text.index("stdata360 get"):text.index("\n    )")]
+            self.assertLessEqual(max(map(len, example.splitlines())), 76)
 
     def test_codes_default_all_and_unknown_for_other_roles(self):
         self.client.get_availability.return_value = self.answer(count=None)
@@ -1323,8 +1358,8 @@ class ListingTests(unittest.TestCase):
         text = self.run_listing(column="AREA", all_codes="1")
         self.assertEqual(self.frame.values.tolist(), [["01", self.special, 1], ["02", "", 0],
                                                      ["03", "", 1]])
-        self.assertIn("(no data)", text)
-        self.assertIn("(has data)", text)
+        self.assertIn("{p2col:02}(no data){p_end}", text)
+        self.assertIn("{p2col:03}(has data){p_end}", text)
         for name in ("VALUE", "STATUS"):
             text = self.run_listing(column=name)
             self.assertEqual(self.frame.has_data.tolist(), [None])
@@ -1413,7 +1448,7 @@ class ListingTests(unittest.TestCase):
 
     def test_bad_availability_never_becomes_unknown_or_zero(self):
         from datetime import datetime
-        from pysdmx.model import CubeValue
+        from pysdmx.model import Components, CubeTimeRange, CubeValue, Schema, TimePeriodBoundary
 
         area, freq = self.key("AREA", "01"), self.key("FREQ", "Y")
         valid = [area, freq]
@@ -1423,6 +1458,10 @@ class ListingTests(unittest.TestCase):
                self.answer([], count=1), self.answer([], count=None), self.answer([area]),
                self.answer([area, freq, area]), self.answer([self.key("AREA"), freq]),
                self.answer([self.key("AREA", " "), freq])]
+        period = CubeTimeRange(start_period=TimePeriodBoundary("2020"),
+                               end_period=TimePeriodBoundary("2021"))
+        bad.append(self.answer([*valid, self.key("REF", time_range=period),
+                                self.key("TIME_PERIOD", time_range=period)]))
         for ref in ("B:F(1.0)", "A:G(1.0)", "A:F(2.0)"):
             bad.append(self.answer(reference=self.reference.replace("A:F(1.0)", ref)))
         for key in ("valid_from", "valid_to"):
@@ -1433,13 +1472,22 @@ class ListingTests(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.client.get_availability.return_value = answer
                 self.assertIn("unusable answer", self.run_listing(failure="download_failed"))
+        # Without any coded dimension, an answer with no codes and no count says nothing.
+        uncoded = Components([c for c in self.structure().components if c.id not in ("AREA", "FREQ")])
+        self.client.get_schema.return_value = Schema(context="dataflow", agency="A", id="F",
+                                                     components=uncoded)
+        self.client.get_availability.return_value = self.answer([], count=None)
+        self.assertIn("unusable answer", self.run_listing(failure="download_failed"))
 
     def test_single_bound_other_time_column(self):
         from pysdmx.model import CubeTimeRange, TimePeriodBoundary
 
-        for keyword, expected in [("before_period", "through"), ("after_period", "from")]:
+        for keyword, inclusive, expected in [("before_period", True, "through"),
+                                             ("before_period", False, "before"),
+                                             ("after_period", True, "from"),
+                                             ("after_period", False, "after")]:
             self.client.get_schema.return_value = self.structure(time="DATE")
-            period = CubeTimeRange(**{keyword: TimePeriodBoundary("2020-03")})
+            period = CubeTimeRange(**{keyword: TimePeriodBoundary("2020-03", inclusive)})
             self.client.get_availability.return_value = self.answer([
                 self.key("AREA", "01"), self.key("FREQ", "Y"), self.key("DATE", time_range=period)])
             text = self.run_listing()
@@ -1484,6 +1532,7 @@ class ListingTests(unittest.TestCase):
             self.client.get_availability.return_value = self.answer([
                 self.key(part, "01"), self.key("FREQ", "Y")])
             text = self.run_listing()
+            self.assertNotIn("Example:", self.run_listing(column=part))
             self.assertNotIn("column(" + part, text)
             self.assertNotIn("stdata360 get", text)
 

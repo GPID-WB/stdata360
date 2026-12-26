@@ -203,7 +203,9 @@ else if "`pilot_scenario'" == "tables" {
             assert name[1] == saved & name[2] == "" & name[3] == "South"
             if "`kind'" == "known" {
                 assert has_data == (_n != 2)
-                assert strpos(shown, "(no data)") > 0 & strpos(shown, "(has data)") > 0
+                // Each code must carry its own mark, not only show both somewhere.
+                assert strpos(markup, "{p2col:02}(no data){p_end}") > 0
+                assert strpos(markup, "{p2col:03}South (has data){p_end}") > 0
             }
             else if "`kind'" == "zero" {
                 assert has_data == 0 & strpos(shown, "Data360 reports no data for this dataset.") > 0

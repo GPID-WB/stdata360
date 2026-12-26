@@ -662,6 +662,9 @@ def availability(client: Any, schema: Any) -> Availability:
             if period:
                 raise invalid_answer("More than one period was reported.")
             period = period_line(entry.id, entry.time_range)
+            # Years come back as a period, even when they also have a list of codes.
+            if entry.id == "TIME_PERIOD":
+                coded.discard(entry.id)
             continue
         values = set()
         for item in entry.values:
@@ -733,7 +736,11 @@ def get_example(schema: Any, answer: Availability) -> list[str]:
             code = next(iter(active))
             if not safe(code):
                 return []
-        choices.append(f"{screen(item.id)}={screen(code)}")
+        choice = f"{screen(item.id)}={screen(code)}"
+        # Stata breaks a long line, and a broken line cannot be copied.
+        if len(choice) > 64:
+            choice = f"{screen(item.id)}=<code>"
+        choices.append(choice)
     if not choices or len(" ".join(choices)) > 5000:
         return []
     lines = [sentence("Copy into a do-file. Replace each <code> with a code that holds data."),
