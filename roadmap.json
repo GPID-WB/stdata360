@@ -94,7 +94,7 @@
         {
           "id": "guided-choice-with-clicks-or-a-dialog",
           "title": "Guided choice: go from a dataset to its data step by step, with clicks in the Results window or in a dialog box, and faster commands (ClickUp 1gar0bkq4bh)",
-          "status": "in-progress",
+          "status": "done",
           "plan": ".cg-docs/plans/2026-12-26-guided-choice.md"
         }
       ]

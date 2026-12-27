@@ -1,8 +1,8 @@
 ---
 date: 2026-12-26
 title: "Guided choice: find data step by step, with clicks or in a dialog box"
-status: active
-completed-phases: []
+status: completed
+completed-phases: [1, 2]
 scope: "Standard"
 brainstorm: null
 language: "both"
