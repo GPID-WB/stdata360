@@ -12,7 +12,7 @@ assert inlist("`pilot_scenario'", "main", "errors", "errors_data", "compare")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
-local expected_command "0.6.0"
+local expected_command "0.7.0"
 local expected_pyxcore "0.9.0"
 local expected_endpoint "https://idpms-qa.worldbank.org/disseminate/sdmx"
 local code_syntax 198
@@ -351,7 +351,7 @@ if "`pilot_scenario'" == "main" {
     assert _rc == `code_syntax'
     pilot_capture `"`message'"' stdata360
     assert r(rc) == `code_syntax'
-    pilot_assert_message `"`message'"' "stdata360: type stdata360 setup, stdata360 check, stdata360 datasets, stdata360 describe or stdata360 get."
+    pilot_assert_message `"`message'"' "stdata360: type stdata360 setup, stdata360 check, stdata360 choose, stdata360 datasets, stdata360 describe or stdata360 get."
     pilot_assert_state before
 
     // The lowest free number is reused, including after a failed download.
@@ -439,7 +439,7 @@ if "`pilot_scenario'" == "main" {
     frame drop smcl_link
     tempname smcl_text
     scalar `smcl_text' = fileread(`"`smcl_log'"')
-    assert strpos(`smcl_text', "{stata stdata360 setup}, {stata stdata360 check}, {cmd:stdata360 datasets}, {cmd:stdata360 describe} or {cmd:stdata360 get}") > 0
+    assert strpos(`smcl_text', "{stata stdata360 setup}, {stata stdata360 check}, {cmd:stdata360 choose}, {cmd:stdata360 datasets}, {cmd:stdata360 describe} or {cmd:stdata360 get}") > 0
     assert strpos(`smcl_text', `"Look at it with: {stata "frame smcl_link: list in 1/"') > 0
     pilot_assert_state before
 

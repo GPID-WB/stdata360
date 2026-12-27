@@ -48,6 +48,18 @@ if inlist("`pilot_scenario'", "no_python", "unsupported", "missing", "dialog_int
     pilot_pass, marker("`pilot_marker'") token("`pilot_token'") scenario("`pilot_scenario'")
     exit
 }
+// Check the installed event binding here. The window exercises the pick program.
+findfile stdata360.dlg
+assert ustrregexm(fileread("`r(fn)'"), "LISTBOX +code +[^\n]*ondblclick[(]program pick[)]")
+pilot_child dialog:many
+stdata360 dialog_fill, agency(A)
+assert `.stdata360_dlg.dataset_v.arrnels' == 302 & `.stdata360_dlg.dataset_t.arrnels' == 302
+assert "`.stdata360_dlg.dataset_v[302]'" == "F301" & strpos("`.stdata360_dlg.dataset_t[302]'", "F301")
+pilot_child dialog:many
+stdata360 dialog_fill, agency(A) dataflow(F)
+assert `.stdata360_dlg.code_v.arrnels' == 302 & `.stdata360_dlg.code_t.arrnels' == 302
+assert "`.stdata360_dlg.code_v[302]'" == "301" & "`.stdata360_dlg.code_t[302]'" == "301  Place301"
+
 pilot_child dialog:dialog
 stdata360 dialog_fill, agency(A)
 assert `.stdata360_dlg.dataset_v.arrnels' == 3
@@ -94,6 +106,8 @@ local base agency(A) dataflow(F) start(2015) end(2020)
 pilot_child dialog:dialog
 stdata360 dialog_fill, `base' column(AREA) action(pick) code(01)
 assert "`r(filters)'" == "AREA=01" & "`r(column)'" == "GROUP"
+assert strpos("`.stdata360_dlg.code_t[2]'", "(outside the official list)  C")
+assert "`.stdata360_dlg.code_v[2]'" == "?" & "`.stdata360_dlg.code_v[3]'" == "A"
 pilot_child dialog:dialog
 stdata360 dialog_fill, `base' filters(AREA=01) column(AREA) action(add) code(03)
 assert "`r(filters)'" == "AREA=01 03" & "`r(column)'" == "GROUP"

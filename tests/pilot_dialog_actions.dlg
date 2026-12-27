@@ -26,6 +26,14 @@ BEGIN
     put "pilot_record nocopy"
     stata hidden immediate
     clear
+    put "pilot_child dialog:unsafe"
+    stata hidden immediate
+    clear
+    call program datasets
+    call main.dataset.setvalue "?"
+    put "pilot_record unsafe"
+    stata hidden immediate
+    clear
     call program ticket
     call program datasets
     put "pilot_record listed"
@@ -147,6 +155,27 @@ BEGIN
     put "pilot_record taken"
     stata hidden immediate
     clear
+    call main.frame.setvalue "study"
+    call program ticket
+    put "quietly log using study.log, text name(study) replace"
+    stata hidden immediate
+    clear
+    call program download
+    put "quietly log close study"
+    stata hidden immediate
+    clear
+    put "pilot_record study"
+    stata hidden immediate
+    clear
+    put "pilot_record refreshed " /program command
+    stata hidden immediate
+    clear
+    call main.frame.setvalue "bad-name"
+    call program command
+    clear
+    put "pilot_record invalid"
+    stata hidden immediate
+    clear
     call main.frame.setvalue ""
     put "pilot_child dialog:damaged"
     stata hidden immediate
@@ -167,6 +196,12 @@ BEGIN
     stata hidden immediate
     clear
     put "pilot_record received"
+    stata hidden immediate
+    clear
+    call main.end.setvalue "2019"
+    call program ticket
+    call program download
+    put "pilot_record endonly"
     stata hidden immediate
     clear
     put "pilot_child dialog:large"

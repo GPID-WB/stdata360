@@ -22,8 +22,11 @@ Example:
         --stata <stata program> --python <tested python> \
         --run-dir <new empty folder outside the repository>
 
-Cases: install, check, guidance, list-offline, dialog-offline, get-offline, get-preserve, regression,
-setup-offline, setup-compile-offline, sessions and hosted run offline; list-live, get-live and setup-live need --live (setup-live downloads
+Offline cases: install, check, guidance, list-offline, dialog-offline, get-offline,
+get-preserve, regression, setup-offline, setup-full-offline, setup-compile-offline,
+sessions, hosted and choose-offline (follow links with a guarded stand-in).
+Live cases need --live: choose-live (follow links and compare each screen with
+independent py-xcore answers), list-live, get-live and setup-live (downloads
 uv's Python and py-xcore, about 270 MB, into the run folder).
 
 Request dialog-window explicitly to test in a separate Mac window.
@@ -290,6 +293,8 @@ def run_terminal(ctx: Context, folder: Path, home: Path, scenario: str) -> str:
         wait_until(lambda: (folder / "next.txt").is_file() and output.endswith(b". "))
         if scenario == "dialog_interrupt":
             os.write(fd, b"capture noisily stdata360 dialog_fill, agency(A) dataflow(F)\n")
+        elif scenario == "choose_interrupt":
+            os.write(fd, b"capture noisily stdata360 choose, agency(A) dataflow(F)\n")
         elif scenario == "list_interrupt":
             os.write(fd, b"capture noisily stdata360 describe, agency(A) dataflow(F) frame(interrupted)\n")
         else:
@@ -442,11 +447,21 @@ def check_calls(folder: Path) -> str:
         scenario = call["scenario"]
         if call["network"] or call["real"]:
             return f"Unexpected call: {call}"
-        if scenario in ("interrupt", "describe:interrupt", "dialog:interrupt"):
+        if scenario in ("interrupt", "describe:interrupt", "choose:interrupt", "dialog:interrupt"):
             if not call.get("interrupted"):
                 return "The stand-in did not receive the interrupt"
         elif not call.get("complete") and scenario not in ("value_error", "key_error"):
             return f"Child failed: {call}"
+        if scenario.startswith(("choose:", "download:")):
+            mode = "get" if scenario.startswith("download:") else "choose"
+            count = int(scenario != "choose:untested")
+            methods = [name for name, args, options in call["requests"]]
+            allowed = [["get_data"]] if mode == "get" else [
+                ["get_schema"] + ["get_availability"] * n for n in range(3)]
+            if (call["mode"] != mode or methods not in (allowed if count else [[]])
+                    or len(call["factory"]) != count or call["closed"] != count):
+                return f"Unexpected guided request: {call}"
+            continue
         if scenario.startswith("dialog:"):
             count = int(scenario != "dialog:untested")
             if scenario == "dialog:interrupt":
@@ -659,7 +674,7 @@ def run_session(ctx: Context, case_name: str, session: Session) -> Outcome:
         say(f"[{name}] FAILURE: {error}")
         return Outcome(name, False, str(error))
     started = time.monotonic()
-    if session.scenario in ("interrupt", "list_interrupt", "dialog_interrupt"):
+    if session.scenario in ("interrupt", "list_interrupt", "choose_interrupt", "dialog_interrupt"):
         log = run_terminal(ctx, folder, home, session.scenario)
     elif case_name == "dialog-window":
         log = run_window(ctx, folder, home)
@@ -910,6 +925,20 @@ def guidance_case(ctx: Context) -> list[Outcome]:
     ])
 
 
+@case("choose-offline")
+def choose_offline_case(ctx: Context) -> list[Outcome]:
+    """Exercise each screen in Stata, including failed requests and Break."""
+    script = "pilot_choose_offline.do"
+    return run_sessions(ctx, "choose-offline", [
+        *[Session(name, script, name, private="child") for name in
+          ("walk", "options", "lists", "limits80", "limits255", "empty", "errors", "broken")],
+        Session("break", script, "choose_interrupt", private="child"),
+        Session("no-python", script, "no_python", python="none"),
+        Session("unsupported", script, "unsupported", python="unsupported"),
+        Session("missing", script, "missing", python="bare"),
+    ])
+
+
 @case("dialog-offline")
 def dialog_offline_case(ctx: Context) -> list[Outcome]:
     """Fill the same arrays without a window. Never contact the service."""
@@ -928,8 +957,7 @@ def dialog_window_case(ctx: Context) -> list[Outcome]:
     """This case requires an explicit request and a Mac desktop."""
     if (sys.platform != "darwin" or not Path(ctx.stata).with_name("StataMP").is_file()
             or Path("/dev/console").stat().st_uid != os.getuid()):
-        say("[dialog-window] skipped: no Stata window available.")
-        return []
+        return [Outcome("dialog-window", False, "NOT RUN: no Stata window available.")]
     return run_sessions(ctx, "dialog-window", [
         Session("window", "pilot_dialog_window.do", "window", private="child"),
     ])
@@ -967,6 +995,18 @@ def get_preserve_case(ctx: Context) -> list[Outcome]:
     ])
 
 
+@case("setup-full-offline")
+def setup_full_offline_case(ctx: Context) -> list[Outcome]:
+    """Compile one full copy of both library trees, separate from the smaller cases."""
+    case_name = "setup-full-offline"
+    standin = write_standin_uv(ctx, ctx.run_dir / case_name)
+    return run_sessions(ctx, case_name, [
+        Session("main", "pilot_setup.do", "main",
+                environment={"STDATA360_SETUP_PATH": f"{standin}:{SYSTEM_PATH}"},
+                values={"uv_calls": str(standin / "uv-calls.log")}),
+    ])
+
+
 @case("setup-offline")
 def setup_offline_case(ctx: Context) -> list[Outcome]:
     """``stdata360 setup`` from a ``net install`` copy, with a stand-in uv: no downloads.
@@ -977,23 +1017,21 @@ def setup_offline_case(ctx: Context) -> list[Outcome]:
     """
     folder = ctx.run_dir / "setup-offline"
     try:
-        standin = write_standin_uv(ctx, folder)
+        standin = write_standin_uv(ctx, folder, small=True)
         # A second stand-in, in a folder whose name has spaces, for the run
         # with spaces in every path (its uv calls are counted on their own).
-        standin_spaces = write_standin_uv(ctx, folder / "stand-in with spaces")
+        standin_spaces = write_standin_uv(ctx, folder / "stand-in with spaces", small=True)
         source_no_network = offline_source(ctx, folder)
     except (OSError, ValueError) as error:
         say(f"[setup-offline] FAILURE: {error}")
         return [Outcome("setup-offline/stand-in", False, str(error))]
     with_uv = {"STDATA360_SETUP_PATH": f"{standin}:{SYSTEM_PATH}"}
-    calls = {"uv_calls": str(standin / "uv-calls.log")}
     with_uv_spaces = {"STDATA360_SETUP_PATH": f"{standin_spaces}:{SYSTEM_PATH}"}
     calls_spaces = {"uv_calls": str(standin_spaces / "uv-calls.log")}
     guards = {"system_path": SYSTEM_PATH, "standin": str(standin)}
     other = ctx.bare_python or "/usr/bin/python3"
     other_python = {"__PYVENV_LAUNCHER__": other, "PYTHONEXECUTABLE": other}
     return run_sessions(ctx, "setup-offline", [
-        Session("main", "pilot_setup.do", "main", environment=with_uv, values=calls),
         # The two Mac settings must not make setup rebuild a good private Python.
         Session("main-spaces", "pilot_setup.do", "main",
                 environment={**with_uv_spaces, **other_python},
@@ -1157,6 +1195,36 @@ def setup_live_case(ctx: Context) -> list[Outcome]:
                             f"{size / 1e6:.0f} MB in {folder}"))
     outcomes.append(Outcome("setup-live/profiles-unchanged", profile_state() == profiles_before,
                             "the user's shell profile files have the same size and time"))
+    return outcomes
+
+
+@case("choose-live", live=True)
+def choose_live_case(ctx: Context) -> list[Outcome]:
+    """Compare every click with a fresh query and each download with the last screen."""
+    from pilot_choose_reference import PATHS, ServiceChange
+
+    folder = ctx.run_dir / "choose-live" / "reference"
+    folder.mkdir(parents=True)
+    outcomes = []
+    for name, (_, flow, _) in PATHS.items():
+        log = folder / (name + ".log")
+        with log.open("w", encoding="utf-8") as stream:
+            result = subprocess.run([ctx.python, "-B", str(TESTS / "pilot_choose_reference.py"), name],
+                                    cwd=folder, stdin=subprocess.DEVNULL, stdout=stream,
+                                    stderr=subprocess.STDOUT, timeout=SESSION_TIMEOUT)
+        reference = f"choose-live/reference/{name}"
+        say(f"[{reference}] log: {log}")
+        say(log.read_text(encoding="utf-8"))
+        outcomes.append(Outcome(reference, result.returncode == 0, str(log)))
+        if result.returncode == ServiceChange.exit_code:
+            # Fail this path but still check the other datasets.
+            continue
+        if result.returncode:
+            break
+        outcomes.append(run_session(ctx, "choose-live", Session(
+            name, "pilot_choose_live.do", flow, values={"reference": str(folder / (name + ".json"))})))
+        if not outcomes[-1].passed:
+            break
     return outcomes
 
 

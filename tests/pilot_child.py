@@ -99,7 +99,7 @@ def run(script, argv):
         sys.modules[spec.name] = handoff
         spec.loader.exec_module(handoff)
         stub = pilot_stubs.StubLibrary()
-        if scenario.startswith(("datasets:", "describe:", "dialog:")):
+        if scenario.startswith(("datasets:", "describe:", "dialog:", "choose:", "download:")):
             # Record the original options before the handoff reads or normalizes them.
             record["options"] = Path(argv[1]).read_bytes().decode().split("\0")[8:]
             scenario = scenario.split(":")[1]
@@ -122,7 +122,12 @@ def run(script, argv):
             record["exception"] = repr(error)
             raise
         result, data = Path(argv[2]), Path(argv[4])
-        if scenario in ("short_message", "extra_message"):
+        if scenario.startswith("omit_"):
+            key = scenario.removeprefix("omit_") + "="
+            lines = result.read_text().splitlines(keepends=True)
+            assert sum(line.startswith(key) for line in lines) == 1
+            result.write_text("".join(line for line in lines if not line.startswith(key)))
+        elif scenario in ("short_message", "extra_message"):
             message = Path(argv[3])
             lines = message.read_bytes().splitlines(keepends=True)
             assert len(lines) > 1

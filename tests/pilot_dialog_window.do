@@ -65,14 +65,15 @@ pilot_record busycol
 .stdata360_dlg.main.agency.setvalue "B"
 pilot_record reset
 
-foreach stage in noflow noadd nokeep norestart noget nocopy listed initial failed picked twice ///
+foreach stage in noflow noadd nokeep norestart noget nocopy unsafe listed initial failed picked twice ///
     nocode blocked blockedadd neutral reopened added kept nocol nopick noextra openfail lastcol again badyear edited recheck ///
-    named taken refused final received large empty unknown unavailable restored busyDownload ///
+    named taken study refreshed invalid refused final received endonly large empty unknown unavailable restored busyDownload ///
     busyCopy busyList busycol reset {
     assert `stage'_busy == "0"
     assert `stage'_right == cond(`stage'_focus == "", "2. Codes", "2. Codes for " + `stage'_focus)
-    assert `stage'_preview == `stage'_download_cmd + cond(`stage'_frame == "", "", " frame(" + `stage'_frame + ")")
-    if "`stage'" != "received" assert `stage'_tx_n == `stage'_notice
+    assert `stage'_preview == `stage'_download_cmd + ///
+        cond(`stage'_frame == "" | "`stage'" == "invalid", "", " frame(" + `stage'_frame + ")")
+    if !inlist("`stage'", "received", "study") assert `stage'_tx_n == `stage'_notice
     if `stage'_flow != "" {
         assert `stage'_agency == "A" & `stage'_dataset == `stage'_flow
         assert `stage'_col == cond(`stage'_focus == "", "!", `stage'_focus)
@@ -88,6 +89,8 @@ foreach stage in noflow noadd nokeep norestart noget nocopy {
 foreach stage in nocol nopick noextra {
     assert strpos(`stage'_alert, "column first")
 }
+assert unsafe_alert == "Choose another dataset. This one cannot be used."
+assert unsafe_dataset == "!" & unsafe_flow == "" & strpos(unsafe_lists, "F}")
 assert listed_dataset == "!" & listed_agency == "A"
 assert twice_alert == "Choose a code first." & twice_filters == picked_filters
 assert nocode_alert == twice_alert
@@ -99,7 +102,14 @@ assert kept_focus == "" & openfail_lists == kept_lists & strpos(openfail_alert,"
 assert lastcol_focus == "GROUP" & again_kept == "GROUP"
 assert strpos(badyear_alert, "Results window") & badyear_first == ""
 assert edited_alert == "The years changed. Check the number of rows, then press again."
+assert edited_last == "" & again_first == "" & again_last == ""
 assert recheck_alert == edited_alert
+assert endonly_alert == edited_alert & endonly_first == "2015" & endonly_last == "2019"
+assert strpos(endonly_download_cmd, "start(2015) end(2019)")
+assert study_tx_n == "Downloaded 2 rows into frame study."
+assert refreshed_copy == study_download_cmd + " frame(study)"
+pilot_assert_message "study.log" "`=refreshed_copy'"
+assert invalid_frame == "bad-name" & invalid_alert == "Enter a valid Stata frame name."
 assert received_tx_n == "Downloaded 2 rows into frame data360_1."
 pilot_assert_message "download.log" "`=final_copy'"
 assert strpos(empty_alert, "0 rows") & strpos(unknown_alert, "not known")
@@ -123,7 +133,9 @@ assert large_copy == large_download_cmd & large_copy != ""
 assert strpos(empty_notice, "0 rows") > 0
 assert strpos(unknown_notice, "not known") > 0 & unknown_download_cmd == ""
 assert reset_lists == "" & reset_flow == "" & reset_download_cmd == ""
-frame data360_1: assert _N == 2
+frame study: assert _N == 2 & c(k) == 3
+frame drop study
+frame data360_1: assert _N == 2 & c(k) == 3
 frame drop data360_1
 pilot_assert_state before
 pilot_child dialog:dialog

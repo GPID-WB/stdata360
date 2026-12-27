@@ -347,6 +347,11 @@ if strpos("`pilot_scenario'", "compile_") == 1 {
     if "`pilot_scenario'" == "compile_outside" {
         pilot_assert_message `"`log'"' "No files compiled:"
         pilot_assert_message `"`log'"' "is outside"
+        // The second attempt still cannot compile the linked libraries.
+        pilot_capture `"`message'"' stdata360 setup
+        assert r(rc) == 0 & "`r(status)'" == "already"
+        pilot_assert_message `"`message'"' "Setup could not prepare the faster start."
+        assert strpos(fileread(`"`message'"'), "Nothing was changed") == 0
     }
     else {
         if "`pilot_scenario'" == "compile_fail" {

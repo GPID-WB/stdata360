@@ -187,7 +187,7 @@ foreach phrase in "not a release" "test service" "StataNow 19.5 MP" ///
     "Python 3.13.14" "uv 0.12.0" "0c43e68" "Setting up Python" ///
     "~/.local/share/stdata360" "270 MB" "already set up" "setup.log" ///
     "If setup is not available or fails" "source_unknown" "source_differs" ///
-    "r(pyxcore_url)" "delete the folder" "Updating from 0.4.0" "pilot version 0.6.0" ///
+    "r(pyxcore_url)" "delete the folder" "Updating from 0.4.0" "pilot version 0.7.0" ///
     "data360_1" "r(frame)" "r(filters)" "r(end)" "r(text_measures)" "destring" ///
     "Not verified" "Stata 16, 17, 18" "other than MP" "Windows and Linux" ///
     "Python 3.11, 3.12 and 3.14" "Anaconda" "production service" "Break" ///

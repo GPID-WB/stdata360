@@ -530,9 +530,21 @@ class CompileTests(SetupScriptCase):
         self.assertEqual(self.run_script("compile")["compiled"], "made")
         self.assertEqual(self.run_script("prepare")["compiled"], "present")
 
-    def test_low_disk_space_prevents_all_writes(self):
+    def test_compile_never_rebuilds_if_ready_file_disappears_between_passes(self):
+        self.add_uv()
+        self.assertEqual(self.run_script("prepare")["compiled"], "pending")
+        self.ready.unlink()
+        self.assert_failed(self.run_script("compile"), "failed", "verify")
+        self.assertEqual(self.uv_calls(), [])
+        self.assertTrue(self.module.is_file())
+
+    def set_free_space(self, free):
         (self.site / "pilot_space.pth").write_text(
-            'import shutil; shutil.disk_usage = lambda path, usage=shutil._ntuple_diskusage(256, 255, 1): usage\n')
+            f'import shutil; shutil.disk_usage = lambda path, usage=shutil._ntuple_diskusage('
+            f'256000000, {256_000_000 - free}, {free}): usage\n')
+
+    def test_low_disk_space_prevents_all_writes(self):
+        self.set_free_space(127_999_999)
         for args in ((), ("prepare",)):
             with self.subTest(args=args):
                 before = run_pilot_checks.tree_state(self.home)
@@ -543,6 +555,9 @@ class CompileTests(SetupScriptCase):
                 self.assertEqual([p for p in before if not p.startswith("setup.log ")],
                                  [p for p in after if not p.startswith("setup.log ")])
                 self.assertIn("128 MB of free space", (self.home / "setup.log").read_text())
+
+        self.set_free_space(128_000_000)
+        self.assert_made()
 
     def test_disk_full_during_compile_removes_staged_files_and_keeps_status(self):
         fault = self.root / "disk-full"
