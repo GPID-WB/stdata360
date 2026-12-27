@@ -17,10 +17,14 @@
 //   guards          setup refuses a cache or python folder it did not make,
 //                   a second setup (lock), another system (8368), a script
 //                   that leaves no result, and a failed install; then works
+//   compile_fail    setup works without compiled files and retries next time
+//   compile_outside setup refuses to compile libraries linked outside its home
+//   compile_stop    setup is stopped during compiling, then finishes on retry
 version 16
 do `"`pilot_tests'/pilot_common.do"'
 assert inlist("`pilot_scenario'", "main", "python_started", "uv_unavailable", ///
-    "verify_fails", "unsafe_folder", "messages", "guards")
+    "verify_fails", "unsafe_folder", "messages", "guards") | ///
+    inlist("`pilot_scenario'", "compile_fail", "compile_outside", "compile_stop")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
@@ -316,6 +320,51 @@ if "`pilot_scenario'" == "python_started" {
     exit
 }
 
+if strpos("`pilot_scenario'", "compile_") == 1 {
+    pilot_capture `"`message'"' stdata360 setup
+    assert r(rc) == 0
+    assert "`r(status)'" == "ready"
+    pilot_assert_message `"`message'"' "stdata360 works as usual. Setup could not prepare the faster start. See the log below."
+    pilot_assert_message `"`message'"' `"Log: `log'"'
+    tempname text
+    scalar `text' = fileread(`"`message'"')
+    if "`pilot_scenario'" == "compile_outside" {
+        assert strpos(`text', "Preparing files so stdata360 starts faster.") == 0
+    }
+    else {
+        pilot_assert_message `"`message'"' "Preparing files so stdata360 starts faster."
+    }
+    if "`pilot_scenario'" == "compile_stop" {
+        pilot_assert_message `"`log'"' "Setup interrupted."
+    }
+    // Both a failed compile and a killed setup leave a usable old ready file.
+    scalar `text' = fileread(`"`ready'"')
+    assert strpos(`text', "compiled=") == 0
+    assert strpos(`text', "pyxcore_constraints=`constraints'") > 0
+    pilot_capture `"`message'"' stdata360 check
+    assert r(rc) == 0
+    assert `"`r(python_exec)'"' == `"`private'"'
+    if "`pilot_scenario'" == "compile_outside" {
+        pilot_assert_message `"`log'"' "No files compiled:"
+        pilot_assert_message `"`log'"' "is outside"
+    }
+    else {
+        if "`pilot_scenario'" == "compile_fail" {
+            rmdir `"`pilot_home'/python/lib/python3.13/site-packages/py_xcore/__pycache__/__init__.cpython-313.pyc"'
+        }
+        pilot_capture `"`message'"' stdata360 setup
+        assert r(rc) == 0
+        assert "`r(status)'" == "already"
+        pilot_assert_message `"`message'"' "Preparing files so stdata360 starts faster."
+        pilot_assert_message `"`message'"' "stdata360 now starts faster."
+        scalar `text' = fileread(`"`message'"')
+        assert strpos(`text', "Nothing was changed") == 0
+        pilot_assert_message `"`ready'"' "compiled=checked-hash"
+    }
+    pilot_pass, marker(`"`pilot_marker'"') token(`pilot_token') scenario(`pilot_scenario')
+    exit
+}
+
 // ---- main ----
 assert "`pilot_scenario'" == "main"
 capture confirm file `"`ready'"'
@@ -341,11 +390,13 @@ quietly python query
 assert r(initialized) == 0
 confirm file `"`ready'"'
 confirm file `"`log'"'
+pilot_assert_message `"`ready'"' "compiled=checked-hash"
 mata: st_local("cache", strofreal(direxists(st_local("pilot_home") + "/cache")))
 assert `cache' == 0
 pilot_assert_message `"`message'"' `"Setting up a private Python for stdata360 in `pilot_home'."'
 pilot_assert_message `"`message'"' "about 100 to 200 MB"
 pilot_assert_message `"`message'"' "Stata waits until it is done."
+pilot_assert_message `"`message'"' "Preparing files so stdata360 starts faster."
 pilot_assert_message `"`message'"' "the private Python is ready"
 pilot_assert_message `"`message'"' `"at `private'"'
 pilot_assert_message `"`message'"' "py-xcore `expected_pyxcore'"
@@ -367,6 +418,7 @@ file open `fh' using `"`pilot_home'/python/pilot-marker"', write text replace
 file close `fh'
 quietly checksum `"`ready'"'
 local ready_sum = r(checksum)
+pilot_setup_snapshot `"`pilot_home'"' `"`pilot_work'/before.txt"'
 pilot_capture `"`message'"' stdata360 setup
 assert r(rc) == 0
 assert "`r(status)'" == "already"
@@ -377,7 +429,11 @@ assert (strlen(`text') - strlen(subinstr(`text', "`venv_call'", "", .))) / strle
 assert "`r(restart_needed)'" == ""
 quietly checksum `"`ready'"'
 assert r(checksum) == `ready_sum'
+pilot_setup_snapshot `"`pilot_home'"' `"`pilot_work'/after.txt"'
+assert fileread(`"`pilot_work'/before.txt"') == fileread(`"`pilot_work'/after.txt"')
 pilot_assert_message `"`message'"' "already set up. Nothing was changed."
+scalar `text' = fileread(`"`message'"')
+assert strpos(`text', "Preparing files so stdata360 starts faster.") == 0
 quietly python query
 assert r(initialized) == 0
 

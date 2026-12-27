@@ -13,17 +13,17 @@ failure.
 Every Stata session also gets ``STDATA360_HOME`` inside the run folder, so the
 real ``~/.local/share/stdata360`` (stdata360's private Python) never affects a
 case and is never changed. Where a case needs a complete private Python
-without downloads, the runner builds a stand-in of links to the tested
-Python's environment; it never writes into that environment, and after each
-case it checks that the environment and its py-xcore are still in place.
+without downloads, the runner builds a stand-in using the tested Python.
+Setup tests get their own library copies, so compiling cannot write to the
+tested Python. The runner compares that environment before and after.
 
 Example:
     python tests/run_pilot_checks.py --case install check \
         --stata <stata program> --python <tested python> \
         --run-dir <new empty folder outside the repository>
 
-Cases: install, check, guidance, list-offline, dialog-offline, get-offline, get-preserve, regression, setup-offline,
-sessions and hosted run offline; list-live, get-live and setup-live need --live (setup-live downloads
+Cases: install, check, guidance, list-offline, dialog-offline, get-offline, get-preserve, regression,
+setup-offline, setup-compile-offline, sessions and hosted run offline; list-live, get-live and setup-live need --live (setup-live downloads
 uv's Python and py-xcore, about 270 MB, into the run folder).
 
 Request dialog-window explicitly to test in a separate Mac window.
@@ -473,17 +473,67 @@ def check_calls(folder: Path) -> str:
     return ""
 
 
-def write_standin_uv(ctx: Context, folder: Path) -> Path:
+def small_python_runtime(python: str, folder: Path) -> Path:
+    """Copy the interpreter and only the standard modules these checks use."""
+    probe = """\
+import compileall, dataclasses, decimal, encodings.ascii, importlib.metadata, json
+import pathlib, platform, shutil, signal, sys, sysconfig, traceback, unicodedata, zlib
+importlib.metadata.version("py-xcore")
+platform.machine()
+sysconfig.get_paths()
+base = pathlib.Path(sys.base_prefix).resolve()
+files = [pathlib.Path(m.__file__) for m in tuple(sys.modules.values())
+         if getattr(m, '__file__', None)]
+print(json.dumps([str(base), str(pathlib.Path(sys._base_executable).resolve().relative_to(base)),
+                  sorted({str(p.relative_to(base)) for p in files
+                          if p.is_relative_to(base) and p.is_file()})]))
+"""
+    base, executable, files = json.loads(subprocess.check_output(
+        [python, "-I", "-B", "-c", probe], stdin=subprocess.DEVNULL, text=True))
+    root = Path(base)
+    (folder / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" /
+     "lib-dynload").mkdir(parents=True, exist_ok=True)
+    files.extend(str(path.relative_to(root)) for path in (root / "lib").glob("*.dylib"))
+    for name in [executable, *files]:
+        target = folder / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / name, target)
+    return Path(executable)
+
+
+def write_standin_uv(ctx: Context, folder: Path, *, small: bool = False) -> Path:
     """Write a stand-in uv for the setup cases; return its folder.
 
     ``venv --help`` mentions ``--managed-python``; ``venv <env>`` builds the
-    stand-in private Python of links (without the ready file, which the setup
-    script writes); ``pip install`` does nothing. With ``STANDIN_MODE=verify_fail``
+    stand-in private Python with its own copies of both library folders;
+    ``pip install`` does nothing. With ``STANDIN_MODE=verify_fail``
     the Python it builds cannot answer, so the script's verification fails;
     with ``STANDIN_MODE=pip_fail`` the install step fails.
     Each call is recorded in ``uv-calls.log`` next to the program.
     """
-    source = tested_environment(ctx)
+    libraries = tested_environment(ctx) / "lib"
+    if small:
+        base = folder / "small-base"
+        executable = small_python_runtime(ctx.python, base)
+        libraries = folder / "small-lib"
+        site = libraries / "python3.13" / "site-packages"
+        for name in ("py_xcore/__init__.py", "pandas/__init__.py", "pandas/io/__init__.py",
+                     "pandas/io/stata.py", "pysdmx/__init__.py", "pysdmx/model.py"):
+            module = site / name
+            module.parent.mkdir(parents=True, exist_ok=True)
+            module.touch()
+        info = site / "py_xcore-0.9.0.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text("Name: py-xcore\nVersion: 0.9.0\n")
+        (info / "direct_url.json").write_text(json.dumps({
+            "url": "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip",
+            "archive_info": {},
+        }))
+    else:
+        base = Path(subprocess.check_output(
+            [ctx.python, "-I", "-B", "-c", "import sys; print(sys.base_prefix)"],
+            text=True, stdin=subprocess.DEVNULL).strip()).resolve()
+        executable = Path(ctx.python).resolve().relative_to(base)
     bin_folder = folder / "bin"
     bin_folder.mkdir(parents=True)
     calls = shlex.quote(str(bin_folder / "uv-calls.log"))
@@ -502,9 +552,32 @@ def write_standin_uv(ctx: Context, folder: Path) -> Path:
         '            chmod +x "$last/bin/python"',
         "            exit 0",
         "        fi",
-        f'        ln -s {shlex.quote(ctx.python)} "$last/bin/python"',
-        f'        cp {shlex.quote(str(source / "pyvenv.cfg"))} "$last/pyvenv.cfg"',
-        f'        ln -s {shlex.quote(str(source / "lib"))} "$last/lib"',
+        f'        cp -cR {shlex.quote(str(base))} "$last/base" || exit 1',
+        f'        cp -cR {shlex.quote(str(libraries))} "$last/lib" || exit 1',
+        f'        ln -s {shlex.quote(f"../base/{executable}")} "$last/bin/python" || exit 1',
+        '        printf "home = %s\\ninclude-system-site-packages = false\\n" "$last/base/bin" > "$last/pyvenv.cfg" || exit 1',
+        '        case "${STANDIN_MODE:-}" in',
+        '            compile_fail)',
+        '                cache="$last/lib/python3.13/site-packages/py_xcore/__pycache__"',
+        '                mkdir -p "$cache"',
+        '                rm -f "$cache/__init__.cpython-313.pyc"',
+        '                mkdir "$cache/__init__.cpython-313.pyc" || exit 1 ;;',
+        '            compile_outside)',
+        '                outside="${last%/*}-outside"',
+        '                mv "$last/lib" "$outside" && ln -s "$outside" "$last/lib" || exit 1 ;;',
+        '            compile_stop)',
+        '                mv "$last/bin/python" "$last/bin/real-python" || exit 1',
+        '                cat > "$last/bin/python" <<\'PYTHON\'',
+        '#!/bin/sh',
+        'if [ "${5:-}" = "-" ] && [ "${8:-}" = run ] && [ ! -f "${0%/*}/pilot-stopped" ]; then',
+        '    : > "${0%/*}/pilot-stopped"',
+        '    kill -TERM "$PPID"',
+        '    exit 143',
+        'fi',
+        'exec "${0%/*}/real-python" "$@"',
+        'PYTHON',
+        '                chmod +x "$last/bin/python" || exit 1 ;;',
+        '        esac',
         "        ;;",
         '    pip) if [ "${STANDIN_MODE:-}" = "pip_fail" ] && [ "${2:-}" = "install" ]; then exit 1; fi ;;',
         "esac",
@@ -940,6 +1013,19 @@ def setup_offline_case(ctx: Context) -> list[Outcome]:
     ])
 
 
+@case("setup-compile-offline")
+def setup_compile_offline_case(ctx: Context) -> list[Outcome]:
+    """Run the compile recovery checks separately so each case stays short."""
+    case_name = "setup-compile-offline"
+    standin = write_standin_uv(ctx, ctx.run_dir / case_name, small=True)
+    return run_sessions(ctx, case_name, [
+        Session(scenario, "pilot_setup.do", scenario,
+                environment={"STDATA360_SETUP_PATH": f"{standin}:{SYSTEM_PATH}",
+                             "STANDIN_MODE": scenario})
+        for scenario in ("compile_fail", "compile_outside", "compile_stop")
+    ])
+
+
 @case("sessions")
 def sessions_case(ctx: Context) -> list[Outcome]:
     """Private and manual choices leave Stata's own Python alone."""
@@ -1227,8 +1313,8 @@ def main(arguments: list[str] | None = None) -> int:
                                 f"the tested Python's libraries could not be read: "
                                 f"{expected_packages}"))
         expected_packages = {}
-    # Every file of the tested environment (C3), not only its py-xcore: a
-    # stand-in private Python links to its lib folder.
+    # Compare names, sizes and times, so changes to the tested Python's
+    # compiled files would be caught even if its library versions match.
     try:
         venv_folder: Path | None = tested_environment(ctx)
     except ValueError:

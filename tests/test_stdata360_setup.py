@@ -16,11 +16,15 @@ import os
 import platform
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
+import unicodedata
 import unittest
+from importlib.util import cache_from_source, source_hash
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -39,6 +43,8 @@ PYTHON = "3.13"
 PYXCORE = "0.9.0"
 ARCHIVE = "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip"
 CONSTRAINTS = "https://github.com/tonyfujs/py-xcore/releases/download/v0.9.0/constraints.txt"
+READY = f"pyxcore_version={PYXCORE}\npyxcore_url={ARCHIVE}\npyxcore_constraints={CONSTRAINTS}\n"
+COMPILED = "compiled=checked-hash\n"
 # The chip type the script runs with, as uname -m and Python both name it, and
 # as uv names it in a Python request.
 MACHINE = platform.machine()
@@ -53,7 +59,7 @@ PROFILES = {".zshrc": "export KEEP=1\n", ".bash_profile": "# keep\n", ".profile"
 #   STANDIN_FAIL=venv|pip   fail at that step
 #   STANDIN_BUILD_ANSWER    what the Python it creates prints when asked
 # For "venv", it creates <env>/bin/python, a stand-in that prints the answer
-# and fails when the answer is empty. Both steps create something in the
+# and refuses compilation. Both steps create something in the
 # cache folder, so its removal can be checked.
 STANDIN_UV = r"""#!/bin/sh
 calls="$STANDIN_CALLS"
@@ -68,6 +74,7 @@ case "$1" in
         echo "home = $UV_PYTHON_INSTALL_DIR" > "$last/pyvenv.cfg"
         {
             echo '#!/bin/sh'
+            echo 'if [ "${5:-}" = "-" ]; then exit 1; fi'
             echo "answer='${STANDIN_BUILD_ANSWER:-}'"
             echo 'if [ -z "$answer" ]; then exit 1; fi'
             echo 'echo "$answer"'
@@ -107,7 +114,7 @@ class SetupScriptCase(unittest.TestCase):
     """A fresh temporary folder per test, and a runner for the script."""
 
     def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="stdata360 setup test "))
+        self.root = Path(tempfile.mkdtemp(prefix="stdata360 setup test ")).resolve()
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         self.user = self.root / "user home"
         for name, text in PROFILES.items():
@@ -159,27 +166,30 @@ class SetupScriptCase(unittest.TestCase):
 
     def existing_env(self, answer: str, *, ready: bool) -> None:
         """An environment left by an earlier setup, answering ``answer``."""
-        write_program(self.env / "bin" / "python", f"#!/bin/sh\necho '{answer}'\n")
+        write_program(self.env / "bin" / "python",
+                      f'#!/bin/sh\nif [ "${{5:-}}" = "-" ]; then exit 1; fi\necho \'{answer}\'\n')
         (self.env / "pyvenv.cfg").write_text("home = /earlier\n", encoding="utf-8")
         if ready:
-            (self.env / "stdata360-ready").write_text(
-                f"pyxcore_version={PYXCORE}\npyxcore_url={ARCHIVE}\n"
-                f"pyxcore_constraints={CONSTRAINTS}\n", encoding="utf-8")
+            (self.env / "stdata360-ready").write_text(READY, encoding="utf-8")
 
     # ---- running ----
 
-    def run_script(self, *arguments: str, installer: str | None = None) -> dict[str, str]:
-        """Run the script and return the status file as a dictionary."""
-        if not arguments:
+    def script_call(self, arguments: tuple[str, ...] = (), installer: str | None = None):
+        if not arguments or arguments[0] in ("prepare", "compile"):
             arguments = (str(self.status), str(self.home), PYTHON, ARCHIVE, PYXCORE,
-                         installer or self.missing_installer(), CONSTRAINTS)
+                         installer or self.missing_installer(), CONSTRAINTS, *arguments)
         environment = {
             "HOME": str(self.user),
             "STDATA360_SETUP_PATH": f"{self.bin}:{SYSTEM_PATH}",
             "STANDIN_CALLS": str(self.calls),
             **self.extra_env,
         }
-        result = subprocess.run(["/bin/sh", str(SCRIPT), *arguments], env=environment,
+        return ["/bin/sh", str(SCRIPT), *arguments], environment
+
+    def run_script(self, *arguments: str, installer: str | None = None) -> dict[str, str]:
+        """Run the script and return the status file as a dictionary."""
+        command, environment = self.script_call(arguments, installer)
+        result = subprocess.run(command, env=environment,
                                 capture_output=True, text=True, timeout=120, check=False,
                                 stdin=subprocess.DEVNULL)
         # The script always exits 0; the status file is its only result (F2).
@@ -209,8 +219,8 @@ class SetupScriptCase(unittest.TestCase):
         self.assertEqual(values["home"], str(self.home))
         ready = self.env / "stdata360-ready"
         self.assertTrue(ready.is_file())
-        self.assertEqual(ready.read_text(encoding="utf-8"),
-                         f"pyxcore_version={PYXCORE}\npyxcore_url={ARCHIVE}\npyxcore_constraints={CONSTRAINTS}\n")
+        self.assertEqual(ready.read_text(encoding="utf-8"), READY)
+        self.assertEqual(values["compiled"], "failed")
         # The uv cache is removed after a successful run.
         self.assertFalse((self.home / "cache").exists())
 
@@ -338,16 +348,13 @@ class RerunTests(SetupScriptCase):
         self.add_uv()
         self.assert_ready(self.run_script())
         before = tree(self.env)
-        builds = len([call for call in self.uv_calls() if call.startswith("uv venv --no-config")])
+        calls = self.uv_calls()
         values = self.run_script()
         self.assertEqual(values["status"], "already", values)
         self.assertEqual(values["python_exec"], str(self.env / "bin" / "python"))
         self.assertEqual(values["pyxcore_version"], PYXCORE)
         self.assertEqual(tree(self.env), before)
-        # The stand-in uv was never asked to build again.
-        self.assertEqual(builds, len([call for call in self.uv_calls()
-                                      if call.startswith("uv venv --no-config")]))
-        self.assertEqual(self.uv_calls()[-1].split(" |")[0], "uv --version")
+        self.assertEqual(calls, self.uv_calls())
         # Each run appends its own header to the log.
         log = (self.home / "setup.log").read_text(encoding="utf-8")
         self.assertEqual(log.count("==== stdata360 setup, "), 2)
@@ -416,6 +423,316 @@ class RerunTests(SetupScriptCase):
         self.assertFalse(self.env.is_symlink())
         self.assertEqual((target / "canary.txt").read_text(encoding="utf-8"), "still here\n")
         self.assertEqual(sorted(path.name for path in target.iterdir()), ["bin", "canary.txt"])
+
+
+@unittest.skipUnless(sys.platform == "darwin" and sys.version_info[:2] == (3, 13),
+                     "needs the private interpreter version on macOS")
+class CompileTests(SetupScriptCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory(prefix="small private Python ")
+        cls.addClassCleanup(folder.cleanup)
+        cls.small_runtime = Path(folder.name)
+        cls.small_executable = run_pilot_checks.small_python_runtime(sys.executable, cls.small_runtime)
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.base = self.home / "base"
+        self.home.mkdir()
+        if self._testMethodName == "test_new_verified_environment_gets_compiled_files":
+            base = Path(sys.base_prefix).resolve()
+            executable = Path(sys._base_executable).resolve().relative_to(base)
+        else:
+            base, executable = self.small_runtime, self.small_executable
+        subprocess.run(["cp", "-cR", str(base), str(self.base)], check=True,
+                       stdin=subprocess.DEVNULL)
+        self.python = self.env / "bin" / "python"
+        self.python.parent.mkdir(parents=True)
+        self.python.symlink_to(Path("../../base") / executable)
+        (self.env / "pyvenv.cfg").write_text(
+            f"home = {self.base}/bin\ninclude-system-site-packages = false\n")
+        self.site = self.env / "lib" / "python3.13" / "site-packages"
+        self.site.mkdir(parents=True)
+        for name in ("pandas/__init__.py", "pandas/io/__init__.py", "pandas/io/stata.py",
+                     "pysdmx/__init__.py", "pysdmx/model.py", "py_xcore.py"):
+            module = self.site / name
+            module.parent.mkdir(parents=True, exist_ok=True)
+            module.touch()
+        info = self.site / f"py_xcore-{PYXCORE}.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(f"Name: py-xcore\nVersion: {PYXCORE}\n")
+        (info / "direct_url.json").write_text(f'{{"url": "{ARCHIVE}", "archive_info": {{}}}}')
+        self.ready = self.env / "stdata360-ready"
+        self.ready.write_text(READY)
+        self.module = self.site / "py_xcore.py"
+        self.cache = Path(cache_from_source(str(self.module)))
+
+    def assert_made(self):
+        values = self.run_script()
+        self.assertEqual((values["status"], values["compiled"]), ("already", "made"), values)
+        self.assertEqual(self.ready.read_text(), READY + COMPILED)
+        self.assertEqual(stat.S_IMODE(self.ready.stat().st_mode), 0o644)
+        self.assertEqual(self.cache.read_bytes()[4:16], b"\x03\0\0\0" + source_hash(self.module.read_bytes()))
+        std = self.base / "lib" / "python3.13" / "decimal.py"
+        self.assertEqual(Path(cache_from_source(str(std))).read_bytes()[4:8], b"\x03\0\0\0")
+
+    def test_new_verified_environment_gets_compiled_files(self):
+        import shlex
+
+        self.ready.unlink()
+        staged = self.root / "staged"
+        self.env.rename(staged)
+        write_program(self.bin / "uv", '#!/bin/sh\n'
+                      'if [ "${2:-}" = "--help" ]; then echo --managed-python; exit 0; fi\n'
+                      'if [ "$1" = "venv" ]; then\n'
+                      '    for last in "$@"; do :; done\n'
+                      f'    /bin/mv {shlex.quote(str(staged))} "$last"\nfi\n')
+        values = self.run_script()
+        self.assertEqual((values["status"], values["compiled"]), ("ready", "made"), values)
+        self.assertEqual(self.ready.read_text(), READY + COMPILED)
+        self.assertEqual(stat.S_IMODE(self.ready.stat().st_mode), 0o644)
+        self.assertTrue(self.cache.is_file())
+
+    def test_upgrade_without_uv_and_then_leave_every_file_unchanged(self):
+        # An unused broken file is logged, but the imports that matter work.
+        (self.site / "broken_example.py").write_text("def :\n")
+        self.assert_made()
+        self.assertFalse(self.calls.exists())
+        self.assertIn("broken_example.py", (self.home / "setup.log").read_text())
+        before = run_pilot_checks.tree_state(self.env) + run_pilot_checks.tree_state(self.base)
+        self.assertEqual(self.run_script()["compiled"], "present")
+        self.assertEqual(run_pilot_checks.tree_state(self.env) +
+                         run_pilot_checks.tree_state(self.base), before)
+
+    def test_missing_compiled_import_leaves_ready_and_retries(self):
+        self.cache.parent.mkdir()
+        self.cache.mkdir()  # Python can still import the source file.
+        values = self.run_script()
+        self.assertEqual((values["status"], values["compiled"]), ("already", "failed"), values)
+        self.assertEqual(self.ready.read_text(), READY)
+        self.cache.rmdir()
+        self.assert_made()
+
+    def test_marker_alone_does_not_skip_compiling(self):
+        self.assert_made()
+        self.cache.unlink()
+        self.assert_made()
+        self.cache.write_bytes(self.cache.read_bytes()[:16])
+        self.assert_made()
+        self.module.write_text("value = 2\n")
+        self.assert_made()
+
+    def test_prepare_marks_only_work_that_can_run_as_pending(self):
+        self.assertFalse((self.base / "lib" / "python3.13" / "venv" / "__init__.py").exists())
+        values = self.run_script("prepare")
+        self.assertEqual((values["status"], values["compiled"]), ("already", "pending"))
+        self.assertFalse(self.cache.exists())
+        self.assertEqual(self.run_script("compile")["compiled"], "made")
+        self.assertEqual(self.run_script("prepare")["compiled"], "present")
+
+    def test_low_disk_space_prevents_all_writes(self):
+        (self.site / "pilot_space.pth").write_text(
+            'import shutil; shutil.disk_usage = lambda path, usage=shutil._ntuple_diskusage(256, 255, 1): usage\n')
+        for args in ((), ("prepare",)):
+            with self.subTest(args=args):
+                before = run_pilot_checks.tree_state(self.home)
+                values = self.run_script(*args)
+                self.assertEqual((values["status"], values["compiled"]), ("already", "failed"))
+                self.assertEqual(self.ready.read_text(), READY)
+                after = run_pilot_checks.tree_state(self.home)
+                self.assertEqual([p for p in before if not p.startswith("setup.log ")],
+                                 [p for p in after if not p.startswith("setup.log ")])
+                self.assertIn("128 MB of free space", (self.home / "setup.log").read_text())
+
+    def test_disk_full_during_compile_removes_staged_files_and_keeps_status(self):
+        fault = self.root / "disk-full"
+        self.extra_env["STANDIN_DISK_FULL"] = str(fault)
+        self.module.write_text(
+            'import compileall, errno, os, sys\n'
+            'if sys.argv[0] == "-":\n'
+            '    original = compileall.compile_file\n'
+            '    def fail_after_writing(*args, **kwargs):\n'
+            '        original(*args, **kwargs)\n'
+            '        open(os.environ["STANDIN_DISK_FULL"], "w").close()\n'
+            '        raise OSError(errno.ENOSPC, "simulated full disk")\n'
+            '    compileall.compile_file = fail_after_writing\n')
+        write_program(self.bin / "mv", '#!/bin/sh\n'
+                      'if [ -f "$STANDIN_DISK_FULL" ]; then exit 1; fi\nexec /bin/mv "$@"\n')
+        values = self.run_script()
+        self.assertTrue(fault.is_file())
+        self.assertEqual((values["status"], values["compiled"]), ("already", "failed"), values)
+        self.assertEqual(self.ready.read_text(), READY)
+        self.assertFalse(list(self.home.rglob("*.pyc")))
+        self.assertFalse((self.home / "setup.lock").exists())
+        self.assertIn("simulated full disk", (self.home / "setup.log").read_text())
+
+    def test_same_home_with_different_spelling_or_a_link(self):
+        original = self.home
+        accented = original.with_name("Stdata Caf\u00e9")
+        original.rename(accented)
+        # The interpreter reports the original spelling of the base folder.
+        config = accented / "python" / "pyvenv.cfg"
+        config.write_text(config.read_text().replace(str(original), str(accented)))
+        alias = accented.with_name("home link")
+        alias.symlink_to(accented)
+        accented_ready = accented / "python" / self.ready.name
+        spellings = [accented.with_name(accented.name.lower()),
+                     accented.with_name(unicodedata.normalize("NFD", accented.name)), alias]
+        for spelling in spellings:
+            with self.subTest(spelling=spelling):
+                if not spelling.is_dir():
+                    continue  # This volume distinguishes these spellings.
+                self.home = spelling
+                accented_ready.write_text(READY)
+                self.assertEqual(self.run_script()["compiled"], "made")
+
+    def test_broken_accented_source_is_logged_even_with_an_ascii_locale(self):
+        real_python = self.python.with_name("real-python")
+        self.python.rename(real_python)
+        write_program(self.python, '#!/bin/sh\n'
+                      'if [ "${3:-} ${4:-}" = "-X utf8" ]; then exec "${0%/*}/real-python" "$@"; fi\n'
+                      'exec "${0%/*}/real-python" -X utf8=0 "$@"\n')
+        self.extra_env["LC_ALL"] = "C"
+        source = self.site / "caf\u00e9.py"
+        source.write_text("def :\n")
+        self.assert_made()
+        log = unicodedata.normalize("NFC", (self.home / "setup.log").read_text())
+        self.assertIn(source.name, log)
+
+    def assert_outside_unchanged(self, outside, reason):
+        before = run_pilot_checks.tree_state(outside)
+        std = self.base / "lib" / "python3.13" / "decimal.py"
+        std_cache = Path(cache_from_source(str(std)))
+        original_std = std_cache.read_bytes() if std_cache.exists() else None
+        values = self.run_script()
+        self.assertEqual((values["status"], values["compiled"]), ("already", "failed"), values)
+        self.assertEqual(self.ready.read_text(), READY)
+        self.assertEqual(run_pilot_checks.tree_state(outside), before)
+        self.assertEqual(std_cache.read_bytes() if std_cache.exists() else None, original_std)
+        self.assertIn(f"No files compiled: {reason} is outside", (self.home / "setup.log").read_text())
+
+    def test_linked_library_folder_outside_home(self):
+        lib = self.env / "lib"
+        outside = self.root / "outside libraries"
+        lib.rename(outside)
+        lib.symlink_to(outside)
+        self.assert_outside_unchanged(outside, outside / "python3.13")
+
+    def test_linked_cache_folder_outside_home(self):
+        outside = self.root / "outside cache"
+        outside.mkdir()
+        self.cache.parent.symlink_to(outside)
+        self.assert_outside_unchanged(outside, f"the cache beside {self.site.resolve()}")
+
+    def test_linked_standard_library_outside_home(self):
+        outside = self.root / "outside base"
+        self.base.rename(outside)
+        self.base.symlink_to(outside)
+        self.assert_outside_unchanged(outside, outside / "lib" / "python3.13")
+        self.assertFalse(self.cache.exists())
+
+    def test_compiler_skips_linked_sources_outside_home(self):
+        outside = self.root / "outside.py"
+        outside.touch()
+        link = self.site / "outside.py"
+        link.symlink_to(outside)
+        self.assert_made()
+        self.assertFalse(Path(cache_from_source(str(link))).exists())
+
+    def test_needed_source_outside_home_leaves_all_compilation_for_later(self):
+        outside = self.root / "outside import"
+        outside.mkdir()
+        self.module.rename(outside / self.module.name)
+        self.module.symlink_to(outside / self.module.name)
+        self.assert_outside_unchanged(outside, self.module)
+
+    def test_failed_ready_rename_keeps_old_file(self):
+        write_program(self.bin / "mv", '#!/bin/sh\ncase "$4" in\n'
+                      '*/stdata360-ready) exit 1 ;;\nesac\nexec /bin/mv "$@"\n')
+        self.assertEqual(self.run_script()["compiled"], "failed")
+        self.assertEqual(self.ready.read_text(), READY)
+        self.assertEqual(list(self.env.glob(".stdata360-ready.*")), [])
+
+    def test_hup_releases_lock_and_retries(self):
+        self.stop_after_compiling(signal.SIGHUP)
+
+    def test_int_releases_lock_and_retries(self):
+        self.stop_after_compiling(signal.SIGINT)
+
+    def test_term_releases_lock_and_retries(self):
+        self.stop_after_compiling(signal.SIGTERM)
+
+    def stop_after_compiling(self, signum):
+        self.module.write_text(
+            'import compileall, os, sys, time\n'
+            'if sys.argv[0] == "-" and "STANDIN_PAUSE" in os.environ:\n'
+            '    compile_file = compileall.compile_file\n'
+            '    def pause(*args, **kwargs):\n'
+            '        result = compile_file(*args, **kwargs)\n'
+            '        open(os.environ["STANDIN_PAUSE"], "w").close()\n'
+            '        time.sleep(60)\n'
+            '        return result\n'
+            '    compileall.compile_file = pause\n')
+        pause = self.root / "paused"
+        self.extra_env["STANDIN_PAUSE"] = str(pause)
+        self.interrupt_compile(signum, pause)
+        del self.extra_env["STANDIN_PAUSE"]
+        self.assert_made()
+
+    def test_stop_after_verification_still_returns_a_ready_result(self):
+        pause = self.root / "paused"
+        self.extra_env["STANDIN_PAUSE"] = str(pause)
+        real_python = self.python.with_name("real-python")
+        self.python.rename(real_python)
+        write_program(self.python, '#!/bin/sh\nif [ "${8:-}" = plan ]; then\n'
+                      '    : > "$STANDIN_PAUSE"\n    sleep 60\nfi\n'
+                      'exec "${0%/*}/real-python" "$@"\n')
+        self.interrupt_compile(signal.SIGTERM, pause, ("prepare",))
+
+    def interrupt_compile(self, signum, pause, arguments=()):
+        command, environment = self.script_call(arguments)
+        # The parallel test launcher may have inherited an ignored SIGINT.
+        # Give the shell the signal defaults of an ordinary foreground setup.
+        launch = ("import os, signal, sys; "
+                  "signal.signal(signal.SIGINT, signal.SIG_DFL); "
+                  "os.execv(sys.argv[1], sys.argv[1:])")
+        process = subprocess.Popen([sys.executable, "-I", "-B", "-c", launch, *command],
+                                   env=environment, stdin=subprocess.DEVNULL,
+                                   start_new_session=True)
+        try:
+            deadline = time.monotonic() + 30
+            while not pause.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(pause.exists(), (self.home / "setup.log").read_text())
+            self.assertEqual(self.ready.read_text(), READY)
+            self.assertTrue((self.home / "setup.lock").is_dir())
+            os.killpg(process.pid, signum)
+            process.wait(timeout=10)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        self.assertFalse((self.home / "setup.lock").exists())
+        self.assertFalse(list(self.home.rglob("*.pyc")))
+        result = self.status.read_text()
+        self.assertIn("status=already\n", result)
+        self.assertIn("compiled=failed\n", result)
+        self.assertIn("Setup interrupted.", (self.home / "setup.log").read_text())
+        self.status.unlink()
+        pause.unlink()
+
+
+class FixtureTests(SetupScriptCase):
+    def test_fixture_resolves_a_temporary_folder_alias(self):
+        real = self.root / "real"
+        real.mkdir()
+        link = self.root / "link"
+        link.symlink_to(real)
+        fixture = SetupScriptCase()
+        self.addCleanup(fixture.doCleanups)
+        with patch.object(tempfile, "tempdir", str(link)):
+            fixture.setUp()
+        self.assertEqual(fixture.root.parent, real)
 
 
 class FailureTests(SetupScriptCase):
@@ -592,12 +909,10 @@ class ScriptTextTests(unittest.TestCase):
         for target in removals:
             self.assertFalse(target.rstrip('"').endswith("/"), target)
 
-    def test_ready_file_is_written_last(self) -> None:
+    def test_ready_file_is_published_only_after_verification(self) -> None:
         body = self.script.split("# ---- Build ----", 1)[1]
-        writes = [line for line in body.splitlines() if '> "$ready"' in line]
-        self.assertEqual(len(writes), 1)
-        after = body.split(writes[0], 1)[1].strip().splitlines()
-        self.assertEqual(after, ["finish ready"])
+        self.assertLess(body.index("if ! matches"), body.index("write_ready || finish failed ready"))
+        self.assertLess(body.index("write_ready || finish failed ready"), body.index("compile_ready"))
 
     def test_only_the_allowed_addresses_appear(self) -> None:
         # C1: Data360 is contacted only by py-xcore. Setup contacts only uv's

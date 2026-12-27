@@ -4,7 +4,7 @@
 version 16
 
 foreach name in pilot_fail pilot_pass pilot_assert_installed pilot_state ///
-    pilot_assert_state pilot_capture pilot_assert_message pilot_child ///
+    pilot_assert_state pilot_capture pilot_assert_message pilot_setup_snapshot pilot_child ///
     pilot_assert_mata_empty pilot_installed_programs pilot_numbers {
     capture program drop `name'
 }
@@ -126,6 +126,15 @@ program define pilot_assert_message
         display as error `"The message lacks: `phrase'"'
         pilot_fail message_incomplete
     }
+end
+
+program define pilot_setup_snapshot
+    version 16
+    args home listing
+    // Leave out the setup log. The private Python must be unchanged.
+    shell /usr/bin/find "`home'/python" "`home'/pythons" "`home'/base" -exec /usr/bin/stat -f "%N %z %.9Fm" {} + 2>/dev/null | LC_ALL=C /usr/bin/sort > "`listing'"
+    confirm file `"`listing'"'
+    assert strlen(fileread(`"`listing'"')) > 0
 end
 
 // One ticket per expected launch. The child consumes it even on an error.
