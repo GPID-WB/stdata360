@@ -221,6 +221,35 @@ def listing_error(scenario: str, path: str) -> Exception:
                         status_code=status)
 
 
+DIALOG_NAME = """$S_DATE ${d} $3.00 (2021 PPP) `x' "' {words}\t日本語\nline\\%09"""
+
+
+def choice_areas(scenario: str) -> list[tuple[str, str]]:
+    if scenario == "wide":
+        letters = [(f"L{c}", f"{c} region") for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
+        return [("00001", "Évora"), ("000002", "東京"), *letters,
+                *((f"{i:03}", f"Place{i:03}") for i in range(1, 302))]
+    return [("01", SPECIAL + " 日本語"), ("02", "Empty"), ("03", "South")]
+
+
+def choice_rows(scenario: str, options: dict) -> list[dict]:
+    """One observation per area, group and year. Area 02 is on the list only."""
+    filters = options.get("filters") or {}
+    first = int(options.get("start_period") or 2014)
+    last = int(options.get("end_period") or 2017)
+    rows = []
+    for area, _ in choice_areas(scenario):
+        if area == "02":
+            continue
+        for group in ("A", "B"):
+            for year in range(2014, 2018):
+                row = dict(AREA=area, GROUP=group, FREQ="Y", TIME_PERIOD=str(year),
+                           STATUS="E" if year % 2 == 0 else "O")
+                if first <= year <= last and all(row[k] in v for k, v in filters.items()):
+                    rows.append(row)
+    return rows
+
+
 class StubClient:
     """Stand-in for one py-xcore client."""
 
@@ -232,6 +261,22 @@ class StubClient:
         if self.library.scenario in ERRORS:
             raise scenario_error(self.library.scenario)
         scenario = self.library.scenario
+        if scenario in ("sample", "wide"):
+            import pandas as pd
+
+            schema = StubLibrary()
+            schema.scenario = scenario
+            return SimpleNamespace(data=pd.DataFrame(choice_rows(scenario, kwargs)),
+                                   structure=StubClient(schema).get_schema(*args))
+        if scenario == "dialog":
+            import pandas as pd
+
+            assert kwargs == dict(key=None, filters={"AREA": ["01", "03"], "FREQ": ["Y"]},
+                                  start_period="2015", end_period="2020")
+            data = pd.DataFrame({"AREA": ["01", "03"], "FREQ": ["Y", "Y"], "GROUP": ["A", "A"]})
+            structure_client = StubLibrary()
+            structure_client.scenario = scenario
+            return SimpleNamespace(data=data, structure=StubClient(structure_client).get_schema(*args))
         data = scenario_data(scenario)
         return SimpleNamespace(data=data, structure=structure(scenario, list(data.columns)))
 
@@ -244,6 +289,8 @@ class StubClient:
             raise listing_error(scenario, "structure")
         if scenario == "empty":
             return []
+        if scenario == "many":
+            return [Dataflow(id=f"F{i:03}", agency="A") for i in range(1, 302)]
         if scenario == "unsafe":
             return [Dataflow(id="F}", agency="A", name="Plain")]
         flows = [Dataflow(id="Z", agency="A", version="1.0"),
@@ -269,6 +316,10 @@ class StubClient:
                              name=label, **options)
 
         areas = [("03", "South"), ("02", None), ("01", SPECIAL)]
+        if scenario in ("dialog", "large", "corrupt", "short_message", "extra_message"):
+            areas = [("01", DIALOG_NAME), ("03", "x" * 1995 + "é")]
+        if scenario in ("sample", "wide"):
+            areas = choice_areas(scenario)
         if scenario == "many":
             areas = [(f"{n:03}", f"Place{n:03}") for n in range(301, 0, -1)]
         return Schema(context="dataflow", agency="A", id="G" if scenario == "wrong_flow" else "F",
@@ -276,6 +327,9 @@ class StubClient:
                           item("STATUS", Role.ATTRIBUTE, [("E", "Estimate")], attachment_level="O"),
                           item("VALUE", Role.MEASURE),
                           item("AREA", Role.DIMENSION, areas, SPECIAL),
+                          *([item("GROUP", Role.DIMENSION, [("A", "First"), ("B", "Second")])]
+                            if scenario in ("dialog", "large", "corrupt", "short_message",
+                                            "extra_message", "sample", "wide") else []),
                           item("FREQ", Role.DIMENSION, [("Y", "Annual"), ("Q", "Quarterly")]),
                           item("TIME_PERIOD", Role.DIMENSION),
                       ]))
@@ -294,6 +348,13 @@ class StubClient:
             raise listing_error("not_found", "structure")
         flow = "G" if scenario == "wrong_answer" else "F"
         reference = f"urn:sdmx:org.sdmx.infomodel.datastructure.Dataflow=A:{flow}(1.0)"
+        if scenario in ("sample", "wide"):
+            rows = choice_rows(scenario, kwargs)
+            keys = [CubeKeyValue(name, [CubeValue(v) for v in sorted({r[name] for r in rows})])
+                    for name in ("AREA", "GROUP", "FREQ")] if rows else []
+            return AvailabilityConstraint(
+                constraint_attachment=ConstraintAttachment(None, dataflows=[reference]),
+                cube_region=CubeRegion(keys), obs_count=len(rows))
         period = CubeTimeRange(start_period=TimePeriodBoundary("2015-01-01T00:00:00.000"),
                                end_period=TimePeriodBoundary("2020-12-31"))
         areas = ["03", "01"]
@@ -304,13 +365,18 @@ class StubClient:
         keys = [CubeKeyValue("FREQ", [CubeValue("Y")]),
                 CubeKeyValue("TIME_PERIOD", [], time_range=period),
                 CubeKeyValue("AREA", [CubeValue(code) for code in areas])]
+        if scenario in ("dialog", "large", "corrupt", "short_message", "extra_message"):
+            # C is available but has no entry in the official list.
+            keys.append(CubeKeyValue("GROUP", [CubeValue("A"), CubeValue("C")]))
         if scenario == "incomplete":
             keys.pop()
         if scenario == "zero":
             keys.clear()
         return AvailabilityConstraint(
             constraint_attachment=ConstraintAttachment(None, dataflows=[reference]),
-            cube_region=CubeRegion(keys), obs_count=0 if scenario == "zero" else 400)
+            cube_region=CubeRegion(keys),
+            obs_count={"zero": 0, "limit": 200000, "large": 200001, "dialog": 2,
+                       "missing_count": None}.get(scenario, 400))
 
     def close(self) -> None:
         self.library.closed += 1

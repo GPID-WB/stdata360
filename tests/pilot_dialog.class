@@ -1,0 +1,9 @@
+version 16
+class pilot_dialog {
+    array dataset_v
+    array dataset_t
+    array column_v
+    array column_t
+    array code_v
+    array code_t
+}

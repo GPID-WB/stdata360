@@ -4,7 +4,7 @@
 version 16
 
 foreach name in pilot_fail pilot_pass pilot_assert_installed pilot_state ///
-    pilot_assert_state pilot_capture pilot_assert_message pilot_child ///
+    pilot_assert_state pilot_capture pilot_assert_message pilot_setup_snapshot pilot_child ///
     pilot_assert_mata_empty pilot_installed_programs pilot_numbers {
     capture program drop `name'
 }
@@ -29,7 +29,7 @@ program define pilot_pass
 end
 
 // Prove that this session uses the installed package and nothing else:
-// the command, the help file and the Python handoff must all be found inside
+// the command, help file, dialog and Python handoff must all be found inside
 // the throwaway install folder. This also catches a same-named file in one of
 // the user's personal folders that sits earlier on the search path.
 program define pilot_assert_installed
@@ -41,7 +41,8 @@ program define pilot_assert_installed
     local label_ado command
     local label_sthlp help
     local label_py handoff
-    foreach file in stdata360.ado stdata360.sthlp stdata360_handoff.py {
+    local label_dlg dialog
+    foreach file in stdata360.ado stdata360.sthlp stdata360_handoff.py stdata360.dlg {
         local kind = substr("`file'", strrpos("`file'", ".") + 1, .)
         capture findfile `file'
         if _rc pilot_fail `label_`kind''_not_installed
@@ -125,6 +126,15 @@ program define pilot_assert_message
         display as error `"The message lacks: `phrase'"'
         pilot_fail message_incomplete
     }
+end
+
+program define pilot_setup_snapshot
+    version 16
+    args home listing
+    // Leave out the setup log. The private Python must be unchanged.
+    shell /usr/bin/find "`home'/python" "`home'/pythons" "`home'/base" -exec /usr/bin/stat -f "%N %z %.9Fm" {} + 2>/dev/null | LC_ALL=C /usr/bin/sort > "`listing'"
+    confirm file `"`listing'"'
+    assert strlen(fileread(`"`listing'"')) > 0
 end
 
 // One ticket per expected launch. The child consumes it even on an error.

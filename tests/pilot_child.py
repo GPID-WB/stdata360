@@ -2,8 +2,10 @@
 
 import importlib.util
 import json
+import re
 import socket
 import sys
+import zlib
 from pathlib import Path
 
 SOURCES = {
@@ -99,11 +101,11 @@ def run(script, argv):
         sys.modules[spec.name] = handoff
         spec.loader.exec_module(handoff)
         stub = pilot_stubs.StubLibrary()
-        if scenario.startswith(("datasets:", "describe:")):
+        if scenario.startswith(("datasets:", "describe:", "dialog:", "choose:", "download:")):
             # Record the original options before the handoff reads or normalizes them.
             record["options"] = Path(argv[1]).read_bytes().decode().split("\0")[8:]
             scenario = scenario.split(":")[1]
-            stub.scenario = scenario
+            stub.scenario = "dialog" if scenario == "damaged" else scenario
             if scenario == "untested":
                 handoff.read_pyxcore_install = lambda: SOURCES["untested"]
         elif scenario in SOURCES:
@@ -122,12 +124,46 @@ def run(script, argv):
             record["exception"] = repr(error)
             raise
         result, data = Path(argv[2]), Path(argv[4])
-        if scenario in ("short_message", "extra_message"):
+        if scenario.startswith("omit_"):
+            key = scenario.removeprefix("omit_") + "="
+            lines = result.read_text().splitlines(keepends=True)
+            assert sum(line.startswith(key) for line in lines) == 1
+            result.write_text("".join(line for line in lines if not line.startswith(key)))
+        elif scenario in ("short_message", "extra_message"):
             message = Path(argv[3])
             lines = message.read_bytes().splitlines(keepends=True)
             assert len(lines) > 1
             message.write_bytes(b"".join(lines[:-1] if scenario == "short_message"
                                          else lines + [b"extra\n"]))
+        elif scenario == "corrupt":
+            message = Path(argv[3])
+            original = message.read_bytes()
+            assert b"$S_DATE" in original
+            message.write_bytes(original.replace(b"$S_DATE", b"$X_DATE"))
+        elif scenario == "crlf":
+            # Stata drops the added bytes, so each line and the checksum still look right.
+            message = Path(argv[3])
+            message.write_bytes(message.read_bytes().replace(b"\n", b"\r\n"))
+        elif scenario.startswith("differ_"):
+            # A well-formed reply, with a right checksum, about another request.
+            key = scenario.removeprefix("differ_")
+            message = Path(argv[3])
+            *lines, last = message.read_bytes().decode().splitlines(keepends=True)
+            assert last.startswith("end\t")
+            matches = [i for i, line in enumerate(lines) if line.startswith(key + "\t")]
+            assert len(matches) == 1
+            other = dict(rows="9", filters="AREA=99", agency="B", dataflow="G", start="2001",
+                         end="2019", command="stdata360 get, agency(A) dataflow(F) filters(FREQ=X)")
+            changed = f"{key}\t{other[key]}\n"
+            assert lines[matches[0]] != changed
+            lines[matches[0]] = changed
+            raw = "".join(lines).encode()
+            message.write_bytes(raw + f"end\t{zlib.adler32(raw)}\n".encode())
+        elif scenario == "bad_rows":
+            text = result.read_text(encoding="utf-8")
+            changed, count = re.subn(r"(?m)^rows=\d+$", "rows=many", text)
+            assert count == 1
+            result.write_text(changed, encoding="utf-8")
         elif scenario == "damaged":
             data.write_bytes(b"damaged Stata file")
         elif scenario in ("short_row", "short_column"):

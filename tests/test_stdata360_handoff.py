@@ -288,27 +288,50 @@ class PackageFileTests(unittest.TestCase):
         self.assertNotRegex(command, r"stdata360_(check|get|setup) `rest'")
         # Compare with macval() and report the raw word through Mata.
         self.assertNotIn("`subcommand'", command)
-        self.assertEqual(command.count("`macval(subcommand)'"), 6)
-        for mode in ("datasets", "describe"):
+        self.assertEqual(command.count("`macval(subcommand)'"), 8)
+        for mode in ("datasets", "describe", "choose"):
             self.assertIn(f"stdata360_listing {mode} `macval(rest)'", command)
         self.assertIn('st_local("subcommand")', command)
 
-    def test_manifest_installs_the_three_package_files(self) -> None:
+    def test_manifest_installs_the_four_package_files(self) -> None:
         manifest = (PACKAGE_ROOT / "stdata360.pkg").read_text(encoding="utf-8")
         installed = re.findall(r"^f (\S+)$", manifest, re.MULTILINE)
-        self.assertEqual(installed, ["stdata360.ado", "stdata360.sthlp", "stdata360_handoff.py"])
+        self.assertEqual(installed, ["stdata360.ado", "stdata360.sthlp", "stdata360_handoff.py",
+                                     "stdata360.dlg"])
         # net install skips .sh files, so the setup script is never listed (plan F8).
         self.assertNotIn("stdata360_setup.sh", manifest)
 
-    def test_version_is_0_6_0_in_all_four_places(self) -> None:
-        self.assertEqual(handoff.HANDOFF_VERSION, "0.6.0")
+    def test_dialog_controls_call_the_checked_programs(self):
+        # A window test calls the programs. Also check what a mouse click starts.
+        form = (PACKAGE_ROOT / "stdata360.dlg").read_text()
+        self.assertIn("VERSION 16.0", form)
+        self.assertIn("SYNCHRONOUS_ONLY", form)
+        self.assertIn('HELP help1, view("help stdata360")', form)
+        self.assertIn("COPY copy1, uaction(command)", form)
+        self.assertIn("CANCEL cancel1", form)
+        for label, program in (("Choose", "pick"), ("Add", "add_code"), ("Keep all", "keep_all"),
+                               ("List datasets", "datasets"), ("Start again", "restart"),
+                               ("Download", "download")):
+            self.assertIn(f'label("{label}") onpush(program {program})', form)
+        for control in ("EDIT", "LISTBOX", "COMBOBOX"):
+            for line in form.splitlines():
+                if line.strip().startswith(control + " "):
+                    self.assertIn("nomemory", line)
+        self.assertIn("onchange(program reset_agency)", form)
+        self.assertIn("onselchange(program new_flow)", form)
+        self.assertIn("onselchange(program open_column)", form)
+        self.assertNotIn("dialog_fill", COMMAND_FILE.read_text().split("display as error", 1)[1]
+                         .splitlines()[0])
+
+    def test_version_is_0_7_0_in_all_four_places(self) -> None:
+        self.assertEqual(handoff.HANDOFF_VERSION, "0.7.0")
         command = COMMAND_FILE.read_text(encoding="utf-8")
-        self.assertRegex(command, r"^\*! version 0\.6\.0 ")
-        self.assertIn('return local version "0.6.0"', command)
+        self.assertRegex(command, r"^\*! version 0\.7\.0 ")
+        self.assertIn('return local version "0.7.0"', command)
         help_text = (PACKAGE_ROOT / "stdata360.sthlp").read_text(encoding="utf-8")
-        self.assertIn("*! version 0.6.0 ", help_text)
+        self.assertIn("*! version 0.7.0 ", help_text)
         manifest = (PACKAGE_ROOT / "stdata360.pkg").read_text(encoding="utf-8")
-        self.assertIn("Pilot version 0.6.0.", manifest)
+        self.assertIn("Pilot version 0.7.0.", manifest)
 
     def test_own_return_codes_are_distinct_and_outside_stata_ranges(self) -> None:
         command = COMMAND_FILE.read_text(encoding="utf-8")
@@ -1258,7 +1281,8 @@ class ListingTests(unittest.TestCase):
                              ["A", "Z", "1.0", ""], ["A", "Z", "2.0", ""], ["B", "D", "1.0", ""]])
             self.assertEqual(text.count("Agency A"), 1)
             self.assertLess(text.index("Agency A"), text.index("Agency B"))
-            self.assertIn('{stata "stdata360 describe, agency(A) dataflow(A)":A}', text)
+            self.assertIn("stdata360 choose", text.splitlines()[0])
+            self.assertIn('{stata "stdata360 choose, agency(A) dataflow(A)":A}', text)
             self.assertIn('$3.00 `word\' "quoted" {c -(}txt{c )-} line end', text)
             self.assertNotIn("stdata360 get", text)
 
@@ -1585,6 +1609,645 @@ class ListingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 handoff.main([mode, *map(str, (self.req, self.res, self.msg, self.data))])
         self.factory.assert_not_called()
+
+
+class ChooseTests(unittest.TestCase):
+    # The listing tests already build real structures and availability answers.
+    special = ListingTests.special
+    reference = ListingTests.reference
+    structure = ListingTests.structure
+    key = staticmethod(ListingTests.key)
+    answer = ListingTests.answer
+    setUp = ListingTests.setUp
+
+    def fields(self, **options):
+        values = dict(TESTED, endpoint="https://x.invalid", agency="A", dataflow="F",
+                      filters="", start="", end="", column="", keep="", add="", letter="",
+                      search="", view="screen", action="", code="")
+        return {**values, **options}
+
+    def show(self, failure="", **options):
+        self.client.reset_mock()
+        self.factory.reset_mock()
+        write_request(self.req, self.fields(**options))
+        handoff.main(["choose", *map(str, (self.req, self.res, self.msg, self.data))])
+        self.factory.assert_called_once_with("https://x.invalid")
+        self.client.close.assert_called_once_with()
+        self.client.get_data.assert_not_called()
+        self.assertFalse(self.data.exists())
+        result = self.result = read_result(self.res)
+        text = self.msg.read_text()
+        self.assertEqual(result["failure"], failure, text)
+        expected = {"status", "failure", "python_version", "pyxcore_version", "pyxcore_commit",
+                    "pyxcore_url", "warning", "note"}
+        if not failure:
+            expected.update(("rows", "filters", "command", "message_lines"))
+            self.assertEqual(int(result["message_lines"]), len(text.splitlines()))
+            self.assertGreater(int(result["message_lines"]), 0)
+            self.assertNotIn("<code>", result["command"])
+            for line in text.splitlines():
+                commands = re.findall(r'\{stata "([^"]+)":', line)
+                self.assertLessEqual(sum(len(c.encode()) + 10 for c in commands), 750)
+            self.links = re.findall(r'\{stata "([^"]+)":([^}]+)\}', text)
+            self.assertEqual(text.count("{stata "), len(self.links))
+            self.assertTrue(all(len(cmd.encode()) <= 253 for cmd, _ in self.links))
+        self.assertEqual(set(result), expected)
+        return text
+
+    def target(self, label):
+        return next(cmd for cmd, title in self.links if title == label)
+
+    def test_search_text_cannot_change_a_link_or_a_printed_command(self):
+        for query in ('x":boom} {stata "display 1/0', 'a$S_DATE', 'x) add', 'two\nwords'):
+            text = self.show(filters="STATUS=A", column="AREA", search=query, start="2015")
+            self.assertNotIn(query, text)
+            self.assertNotIn("display 1/0", text)
+            self.assertEqual(len([c for c, label in self.links if label == "remove"]), 2)
+            self.assertTrue(all("search(" not in c for c, _ in self.links))
+
+    def test_unsafe_dates_and_column_never_enter_a_command(self):
+        for name in ("start", "end", "column"):
+            text = self.show("request_refused", **{name: 'X) add'})
+            self.assertIn("cannot be used in links", text)
+            self.client.get_availability.assert_not_called()
+
+    def test_unsafe_column_never_opens_or_becomes_the_only_option(self):
+        for codes in (["01"], ["01", "03"]):
+            self.client.get_schema.return_value = self.structure(area="BAD$X")
+            self.client.get_availability.return_value = self.answer(
+                [self.key("BAD$X", *codes), self.key("FREQ", "Y")])
+            text = self.show()
+            self.assertNotIn("keep all of them", text)
+            self.assertIn("unsafe for a link", text)
+            self.assertNotIn("BAD$X", self.result["command"])
+            self.assertTrue(all("BAD$X" not in c for c, _ in self.links))
+
+    def test_generated_filter_limit(self):
+        # A valid typed filter can leave too little room for an inferred code.
+        long = "A" * 4995
+        self.areas({long: "Long", "B": "Other"})
+        text = self.show("request_refused", filters="AREA=" + long)
+        self.assertIn("exceeds 5,000 bytes", text)
+        text = self.show(filters="AREA=B", keep="FREQ", column="AREA", add="1")
+        self.assertIn("filters() would exceed 5,000 bytes", text)
+        self.assertFalse(any(long in c for c, _ in self.links))
+
+    def test_second_unknown_answer_and_query_advice(self):
+        from py_xcore import QueryError, ServiceError
+        self.client.get_availability.side_effect = [
+            self.answer(), ServiceError("unknown", url="https://x.invalid/availability/F", status_code=404)]
+        text = self.show(column="AREA", filters="AREA=01", add="1")
+        self.assertIn("does not say which other codes hold data", text)
+        self.assertNotIn("No other code has data", text)
+        self.assertEqual(self.result["rows"], "8")
+        self.client.get_availability.side_effect = QueryError("invalid")
+        self.assertIn("agency(), dataflow(), filters(), start() and end()",
+                      self.show("request_refused", start="2015"))
+
+    def test_year_hint_when_no_period_is_reported(self):
+        self.areas({"A": "Alpha", "B": "Beta"})
+        self.assertIn("Use start() and end() to select dates.", self.show())
+
+    def follow(self, label):
+        command = self.target(label)
+        self.assertTrue(command.startswith("stdata360 choose,"))
+        options = dict(re.findall(r" ([a-z]+)\(([^)]*)\)", command))
+        if command.endswith(" add"):
+            options["add"] = "1"
+        return self.show(**options)
+
+    def test_change_or_add_gets_out_of_an_empty_selection(self):
+        from unittest.mock import call
+
+        empty = self.answer([], 0)
+        available = self.answer([self.key("AREA", "03"), self.key("FREQ", "Y")], count=2)
+        for label in ("change", "add another"):
+            self.client.get_availability.side_effect = [empty, empty, available, available]
+            text = self.show(filters="AREA=01 FREQ=Y", start="2015")
+            self.assertNotIn("(no data)", text)
+            self.assertNotIn("keep all of them", text)
+            self.assertNotIn("Download", text)
+            text = self.follow(label)
+            self.assertIn("This selection has 0 rows.", text)
+            self.assertIn(":03}", text)
+            self.assertNotIn("(no data)", text)
+            self.assertEqual(self.client.get_availability.call_args_list[-1],
+                             call("A", "F", filters={"FREQ": ["Y"]}, start_period="2015",
+                                  end_period=None))
+            text = self.follow("03")
+            self.assertIn("This selection has 2 rows.", text)
+            expected = "01 03" if label == "add another" else "03"
+            self.assertIn(f"filters(AREA={expected} FREQ=Y) start(2015)", self.target("Download"))
+            self.assertEqual("(no data)" in text, label == "add another")
+
+    def test_nothing_to_choose_when_dataset_is_empty(self):
+        self.client.get_availability.return_value = self.answer([], count=0)
+        text = self.show()
+        self.assertIn("0 options", text)
+        self.assertNotIn("Change a choice", text)
+        self.assertFalse(any(label == "choose" for _, label in self.links))
+
+    def test_printed_commands_can_be_joined_only_at_spaces(self):
+        for size in (76, 77):
+            prefix = "stdata360 choose, agency(A) dataflow(F) column(AREA) filters(AREA="
+            command = prefix + "X" * (size - len(prefix) - 1) + ")"
+            lines = handoff.typed_command(command, "Try this.")
+            self.assertEqual(len(lines), 2 if size == 76 else 3)
+            self.assertEqual("do-file or editor" in lines[0], size > 76)
+            self.assertTrue(all(len(s) <= 76 for s in lines[1:]))
+            self.assertEqual(" ".join(s.removesuffix(" ///").strip() for s in lines[1:]), command)
+        command = "stdata360 get, agency(A) dataflow(F) filters(AREA=" + "01 " * 60 + "03)"
+        lines = handoff.typed_command(command, "Try this.")
+        self.assertTrue(all(s.endswith(" ///") and len(s) <= 76 for s in lines[1:-1]))
+        self.assertEqual(" ".join(s.removesuffix(" ///").strip() for s in lines[1:]), command)
+
+    def test_long_commands_when_all_columns_are_set(self):
+        entries = {f"CODE{i:03}": str(i) for i in range(40)}
+        self.areas(entries)
+        filters = "AREA=" + " ".join(entries)
+        for options in ({}, dict(column="AREA", add="1", search="secret")):
+            text = self.show(filters=filters, keep="FREQ", end="2017", **options)
+            self.assertNotIn("Download", text)
+            self.assertIn("Use the command below to download.", text)
+            self.assertIn("column(NAME)", text)
+            self.assertIn("db stdata360", text)
+            self.assertNotIn("secret", text)
+            typed = re.sub(r" ///\n +", " ", text)
+            self.assertIn(self.result["command"], typed)
+            focus = " column(AREA)" if options else ""
+            add = " add" if options else ""
+            self.assertIn(f"stdata360 choose, agency(A) dataflow(F) filters({filters}) "
+                          f"end(2017){focus} keep(FREQ){add}", typed)
+            self.assertGreaterEqual(text.count("do-file or editor"), 2)
+
+    def test_search_command_and_next_choice_keep_earlier_answers(self):
+        self.areas({f"C{i}": f"Name {i}" for i in range(43)})
+        text = self.show(column="AREA", filters="AREA=C1 STATUS=A VALUE=X", start="2015", end="2020",
+                         add="1", keep="FREQ", letter="N")
+        typed = re.sub(r" ///\n +", " ", text)
+        self.assertIn("stdata360 choose, agency(A) dataflow(F) filters(AREA=C1 STATUS=A VALUE=X) "
+                      "start(2015) end(2020) column(AREA) keep(FREQ) search(words) add", typed)
+        self.assertIn("stdata360 choose, agency(A) dataflow(F) filters(AREA=C1 <code> STATUS=A VALUE=X) "
+                      "start(2015) end(2020) keep(FREQ)", typed)
+        self.assertEqual(text.count("do-file or editor"), 3)
+        self.assertTrue(all(len(s) <= 76 for s in text.splitlines() if s.endswith(" ///")))
+
+    def test_search_ignores_accents_in_both_directions(self):
+        self.areas({"IV": "Côte d’Ivoire", "CO": "Cote", "SAO": "Island", "TR": "Türkiye",
+                    "ÉX": "Other"})
+        for term in ("cote", "CÔTE", "co\u0302te"):
+            text = self.show(column="AREA", search=term)
+            self.assertIn(":IV}", text)
+            self.assertIn(":CO}", text)
+            self.assertNotIn(":TR}", text)
+        self.assertIn(":SAO}", self.show(column="AREA", search="São"))
+        self.assertIn("ÉX  (unsafe for a link)", self.show(column="AREA", search="ex"))
+        self.assertEqual(handoff.initial("Éire"), "E")
+
+    def test_table_wraps_at_spaces_and_keeps_the_column_gap(self):
+        text = self.show(filters="AREA=01")
+        row = next(s for s in text.splitlines() if ":add another}" in s)
+        self.assertTrue(row.startswith("{p 2 6 2}"))
+        self.assertIn("{space 4}", row)
+        self.assertNotRegex(row, r"\}\{stata")
+        self.assertIn("{space 1} {stata", row)
+        self.assertTrue(row.endswith("{p_end}"))
+
+    def dialog(self, failure="", **options):
+        import zlib
+
+        self.client.reset_mock()
+        self.factory.reset_mock()
+        write_request(self.req, self.fields(view="dialog", **options))
+        handoff.main(["choose", *map(str, (self.req, self.res, self.msg, self.data))])
+        self.factory.assert_called_once_with("https://x.invalid")
+        self.client.close.assert_called_once_with()
+        self.client.get_data.assert_not_called()
+        self.assertFalse(self.data.exists())
+        result = read_result(self.res)
+        self.assertEqual(result["failure"], failure)
+        if failure:
+            return self.msg.read_text()
+        lines = self.msg.read_text().split("\n")
+        self.assertEqual(lines.pop(), "")
+        self.assertEqual(int(result["message_lines"]), len(lines))
+        end = lines.pop()
+        self.assertEqual(end, f"end\t{zlib.adler32((''.join(s + chr(10) for s in lines)).encode())}")
+        state = dict(line.split("\t") for line in lines[:11])
+        for key in ("rows", "filters", "command"):
+            self.assertEqual(result[key], state[key])
+        self.records = [line.split("\t") for line in lines[11:]]
+        self.assertTrue(all(len(row) == 4 for row in self.records))
+        return state
+
+    def test_dialog_picks_adds_keeps_and_reopens(self):
+        for old, action, code, expected, keep in [
+            ("", "pick", "01", "AREA=01", ""), ("AREA=01", "add", "03", "AREA=01 03", ""),
+            ("AREA=01", "pick", "03", "AREA=03", ""), ("AREA=01", "keep", "", "", "AREA"),
+        ]:
+            dates = dict(start="2015", end="2020")
+            state = self.dialog(column="AREA", filters=old, action=action, code=code, **dates)
+            self.assertEqual((state["column"], state["filters"], state["keep"]), ("", expected, keep))
+            self.assertEqual((state["start"], state["end"]), ("2015", "2020"))
+            self.assertEqual([r[1] for r in self.records],
+                             ["kept" if keep else "chosen", "only", "fixed", "fixed"])
+            self.show(filters=expected, keep=keep, **dates)
+            self.assertEqual(state["command"], self.result["command"])
+            self.assertEqual(state["rows"], self.result["rows"])
+        state = self.dialog(column="AREA", keep="AREA FREQ")
+        self.assertEqual((state["keep"], state["column"]), ("FREQ", "AREA"))
+        self.assertIn("key(*)", state["command"])
+
+    def test_dialog_active_codes_and_other_choices(self):
+        self.client.get_availability.side_effect = [
+            self.answer([self.key("AREA", "01"), self.key("FREQ", "Y")], count=3), self.answer()]
+        state = self.dialog(column="AREA", filters="AREA=01 02 STATUS=A", start="2000")
+        self.assertEqual(state["rows"], "3")
+        self.assertIn("02 (no data)", self.records[0][3])
+        self.assertEqual([r[2] for r in self.records if r[0] == "code"], ["03", "01"])
+        self.client.get_availability.assert_called_with(
+            "A", "F", filters={"STATUS": ["A"]}, start_period="2000", end_period=None)
+        self.client.get_availability.side_effect = [self.answer([], count=0), self.answer()]
+        state = self.dialog(column="AREA", filters="AREA=01")
+        self.assertEqual((state["column"], state["rows"]), ("AREA", "0"))
+        self.assertEqual(self.records[-1][0], "code")
+
+    def test_dialog_unsuitable_codes_and_long_lists(self):
+        entries = {"_T": "Total", "BAD$": "Unsafe", **{f"C{i}": str(i) for i in range(302)}}
+        self.areas(entries, [*entries, "OTHER"])
+        state = self.dialog()
+        self.assertEqual((state["column"], state["filters"]), ("AREA", ""))
+        codes = [row for row in self.records if row[0] == "code"]
+        self.assertEqual((len(codes), codes[0][2]), (305, "_T"))
+        self.assertEqual({r[2] for r in codes if r[1] == "0"}, {"BAD$", "OTHER"})
+        self.assertNotIn("BAD$", state["command"])
+        for code in ("OTHER", "BAD$"):
+            self.dialog("request_refused", action="pick", column="AREA", code=code)
+            self.client.get_availability.assert_not_called()
+
+    def test_dialog_invalid_add_and_size_limit(self):
+        for old in ("", "AREA=01"):
+            self.dialog("request_refused", column="AREA", action="add", code="01", filters=old)
+            self.client.get_availability.assert_not_called()
+        long = "X" * 4995
+        self.areas({long: "Long", "B": "Other"})
+        self.dialog("request_refused", column="AREA", action="add", code=long, filters="AREA=B")
+        self.client.get_availability.assert_not_called()
+
+    def test_dialog_limits_and_unknown(self):
+        from py_xcore import ServiceError
+
+        for count, allowed, words in ((None, "0", "not known"), (0, "0", "0 rows"),
+                                      (200000, "1", "200,000 rows"), (200001, "0", "one more")):
+            self.client.get_availability.return_value = self.answer([] if count == 0 else None, count)
+            state = self.dialog()
+            self.assertEqual(state["allowed"], allowed)
+            self.assertIn(words, state["notice"])
+            self.assertTrue(state["command"])
+        self.client.get_availability.side_effect = ServiceError(
+            "unknown", url="https://x.invalid/availability/F", status_code=404)
+        state = self.dialog()
+        self.assertEqual((state["rows"], state["command"], state["allowed"]), ("", "", "0"))
+        self.assertIn("describe", state["notice"])
+        self.assertEqual(self.records, [])
+
+    def test_dialog_only_lists_the_latest_version_of_each_dataset(self):
+        from pysdmx.model import Dataflow
+
+        self.client.get_dataflows.return_value = [
+            Dataflow(id="F", agency="A", version="1.10", name="New"),
+            Dataflow(id="G", agency="A", version="1.0", name="Other"),
+            Dataflow(id="F", agency="A", version="1.9", name="Old")]
+        self.dialog(dataflow="")
+        self.assertEqual([row[3] for row in self.records], ["F  New (1.10)", "G  Other (1.0)"])
+        self.assertEqual(len(handoff.dataset_rows(self.client, "A")), 3)
+
+    def test_dialog_datasets_and_literal_text(self):
+        from pysdmx.model import Dataflow
+
+        label = self.special + " %09\\n\r日本語"
+        self.client.get_dataflows.return_value = [Dataflow(id="F", agency="A", name=label)]
+        self.dialog(dataflow="")
+        self.client.get_dataflows.assert_called_once_with("A")
+        self.client.get_schema.assert_not_called()
+        self.assertEqual(self.records[0][:3], ["dataset", "1", "F"])
+        self.assertIn("F  $3.00", self.records[0][3])
+        self.assertIn("{txt}%09line%0Aend %2509\\n%0D日本語", self.records[0][3])
+        for size in (1998, 1999):
+            text = "a" * size + "é"
+            record = handoff.dialog_record("code", "1", "A", text)
+            self.assertEqual(record.split("\t")[-1], text if size == 1998 else text[:-1])
+        self.dialog("request_refused", dataflow="", agency="*")
+        self.client.get_dataflows.assert_not_called()
+
+    def test_dialog_protocol(self):
+        for options in (dict(code="A"), dict(action="add"), dict(action="pick", code="X"),
+                        dict(action="keep", column="AREA", code="X"), dict(action="unknown"),
+                        dict(add="1"), dict(letter="B"), dict(search="area"),
+                        dict(dataflow="", keep="AREA")):
+            write_request(self.req, self.fields(view="dialog", **options))
+            with self.assertRaises(ValueError):
+                handoff.read_request("choose", self.req)
+
+    def test_protocol(self):
+        for name, value in (("add", "0"), ("view", ""), ("action", "pick"),
+                            ("code", "X"), ("extra", "x"), ("view", "other"), ("add", "yes")):
+            with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                self.show(**{name: value})
+        fields = self.fields()
+        fields["keep"] = fields.pop("keep")
+        write_request(self.req, fields)
+        with self.assertRaises(ValueError):
+            handoff.read_request("choose", self.req)
+        self.factory.assert_not_called()
+
+    def test_first_screen_and_implicit_choice(self):
+        text = self.show()
+        self.client.get_schema.assert_called_once_with("A", "F")
+        self.client.get_availability.assert_called_once_with("A", "F")
+        self.assertEqual(self.result["filters"], "")
+        self.assertEqual(self.result["rows"], "8")
+        self.assertIn("2 codes have data", text)
+        self.assertIn("only option", text)
+        self.assertIn("All values come back", text)
+        self.assertIn("2018-07-01 before 2021-Q2", text)
+        self.assertIn('$3.00 `word\' "quoted" {c -(}txt{c )-} line end', text)
+        self.assertNotIn("omit this", text)
+        self.assertEqual(self.target("Download"), "stdata360 get, agency(A) dataflow(F) filters(FREQ=Y)")
+        self.assertEqual(self.target("Download"), self.result["command"])
+        self.assertEqual(self.target("03"), "stdata360 choose, agency(A) dataflow(F) filters(AREA=03)")
+        self.assertIn(self.target("03").replace("03", "<code>"), text)
+        self.assertIn("This selection has 8 rows.  {stata", text)
+        self.assertLess(text.index("keep all of them"), text.index("only option"))
+        self.assertLess(text.index("only option"), text.index("This selection"))
+        self.assertLess(text.index("Command to download"), text.index("<code>"))
+        self.assertNotIn("dimension", text.lower())
+
+    def test_change_and_add_with_other_filters_and_years(self):
+        from unittest.mock import call
+
+        first = self.answer([self.key("AREA", "01"), self.key("FREQ", "Y")], count=6)
+        for add in ("", "1"):
+            self.client.get_availability.side_effect = [first, self.answer()]
+            text = self.show(filters="STATUS=A AREA=01 02 VALUE=X", column="AREA", add=add,
+                             start="2015-06", end="2020-01", keep="FREQ")
+            common = dict(start_period="2015-06", end_period="2020-01")
+            rest = dict(STATUS=["A"], VALUE=["X"])
+            self.assertEqual(self.client.get_availability.call_args_list, [
+                call("A", "F", filters=dict(rest, AREA=["01", "02"]), **common),
+                call("A", "F", filters=rest, **common)])
+            self.assertEqual(self.result["rows"], "6")
+            self.assertIn("02 (no data)", text)
+            self.assertIn("Dates requested: start(2015-06) end(2020-01)", text)
+            self.assertIn("does not say which codes in these filters", text)
+            self.assertEqual(self.target("Download"), "stdata360 get, agency(A) dataflow(F) "
+                             "filters(AREA=01 02 STATUS=A VALUE=X) start(2015-06) end(2020-01)")
+            self.assertEqual(self.result["filters"], "STATUS=A AREA=01 02 VALUE=X")
+            base = "stdata360 choose, agency(A) dataflow(F)"
+            self.assertEqual(self.target("Start again"), base)
+            self.assertEqual(self.target("describe"), base.replace("choose", "describe"))
+            for cmd, label in self.links:
+                if label not in ("Start again", "describe", "remove"):
+                    self.assertIn("STATUS=A", cmd)
+                    self.assertIn("VALUE=X", cmd)
+                    self.assertIn("start(2015-06) end(2020-01)", cmd)
+            self.assertIn("column(AREA) keep(FREQ)", self.target("change"))
+            self.assertNotIn(" add", self.target("change"))
+            self.assertTrue(self.target("add another").endswith(" add"))
+            self.assertIn("keep(FREQ AREA)", self.target("keep all of them"))
+            self.assertNotIn("AREA=", self.target("keep all of them"))
+            self.assertNotIn("keep(", self.target("choose"))
+            self.assertIn("column(FREQ)", self.target("choose"))
+            self.assertEqual("01" in dict((label, cmd) for cmd, label in self.links), not add)
+            self.assertIn("AREA=01 02 03" if add else "AREA=03", self.target("03"))
+            self.assertTrue(self.target("03").endswith("keep(FREQ)"))
+            self.assertNotIn("column(", self.target("03"))
+            removed = [cmd for cmd, label in self.links if label == "remove"]
+            self.assertEqual(len(removed), 3)
+            self.assertNotIn("start(", removed[0])
+            self.assertNotIn("end(", removed[0])
+            self.assertIn("STATUS=A AREA=01 02 VALUE=X", removed[0])
+            self.assertIn("AREA=01 02 VALUE=X", removed[1])
+            self.assertNotIn("STATUS=", removed[1])
+            self.assertIn("STATUS=A AREA=01 02)", removed[2])
+            self.assertTrue(all("keep(FREQ)" in cmd for cmd in removed))
+
+    def test_all_chosen_or_kept_and_no_additional_code(self):
+        text = self.show(filters="AREA=01 03")
+        self.assertIn("filters(AREA=01 03 FREQ=Y)", self.result["command"])
+        self.assertNotIn("keep all of them", text)
+        self.assertNotIn("<code>", text)
+        self.assertIn("column(AREA) add", self.target("add another"))
+        text = self.show(keep="AREA FREQ", end="2020")
+        self.assertNotIn("<code>", text)
+        self.assertIn("all 2", text)
+        self.assertIn("all 1", text)
+        self.assertEqual(self.target("Download"), "stdata360 get, agency(A) dataflow(F) key(*) end(2020)")
+        self.assertIn("column(AREA) keep(FREQ)", self.target("choose"))
+        self.show(keep="AREA", column="AREA")
+        self.assertNotIn("keep(", self.target("03"))
+
+    def test_add_is_immediate_for_each_chosen_column(self):
+        text = self.show(filters="AREA=01 03 FREQ=Y STATUS=A", start="2015", end="2020")
+        self.assertNotIn("click change", text)
+        self.assertEqual(self.client.get_availability.call_count, 1)
+        base = "stdata360 choose, agency(A) dataflow(F) filters(AREA=01 03 FREQ=Y STATUS=A)"
+        self.assertEqual([cmd for cmd, label in self.links if label == "add another"],
+                         [f"{base} start(2015) end(2020) column({col}) add" for col in ("AREA", "FREQ")])
+
+    def test_add_with_no_more_codes_keeps_the_selection(self):
+        text = self.show(filters="AREA=03 01 STATUS=A", start="2015", end="2020", keep="FREQ",
+                         column="AREA", add="1", letter="A")
+        self.assertIn("No other code has data", text)
+        self.assertNotIn("keep all of them", text)
+        self.assertNotIn("<code>", text)
+        self.assertEqual(text.count("Back to"), 1)
+        self.assertEqual(self.target("Back to my choices"), "stdata360 choose, agency(A) "
+                         "dataflow(F) filters(AREA=03 01 STATUS=A) start(2015) end(2020) keep(FREQ)")
+        self.assertEqual(self.result["rows"], "8")
+        self.assertIn("filters(AREA=03 01 STATUS=A)", self.target("Download"))
+
+    def test_zero_missing_limit_and_above(self):
+        for count in (0, None, 200000, 200001):
+            self.client.get_availability.return_value = self.answer([] if count == 0 else None, count)
+            text = self.show(start="2015", filters="AREA=01" if count == 0 else "")
+            self.assertEqual(self.result["rows"], "" if count is None else str(count))
+            self.assertEqual("Download" in text, count == 200000)
+            if count == 0:
+                self.assertIn("no data for this selection", text)
+                self.assertIn("0 rows", text)
+                self.assertIn("change", text)
+                self.assertIn("remove", text)
+                self.assertIn("Start again", text)
+                self.assertNotIn("keep all of them", text)
+                self.assertIn("no data for this dataset", self.show())
+            elif count is None:
+                self.assertIn("did not report", text)
+                self.assertIn("keep all of them", text)
+            elif count == 200001:
+                self.assertIn("Choose fewer", text)
+                self.assertIn(self.result["command"], text)
+
+    def test_unknown_is_not_zero_and_bad_answers_fail(self):
+        from py_xcore import ServiceError
+        self.client.get_availability.side_effect = ServiceError(
+            "unknown", url="https://x.invalid/availability/F", status_code=404)
+        text = self.show(filters="AREA=01")
+        self.assertIn("does not say", text)
+        self.assertEqual(self.result["rows"], "")
+        self.assertEqual(self.result["command"], "")
+        self.assertEqual(self.links, [("stdata360 describe, agency(A) dataflow(F)", "describe")])
+        self.assertEqual(text.splitlines()[-1], "stdata360 describe, agency(A) dataflow(F)")
+        self.assertEqual(self.result["message_lines"], "2")
+        self.client.get_availability.side_effect = None
+        for bad in (self.answer([], None), self.answer(count=0), self.answer(reference="other"),
+                    self.answer(included=False), self.answer([self.key("AREA", "01")])):
+            self.client.get_availability.return_value = bad
+            self.assertIn("unusable", self.show("download_failed"))
+        self.client.get_schema.return_value = self.structure(flow="OTHER")
+        self.show("download_failed")
+        self.client.get_availability.assert_not_called()
+
+    def test_refused_choices(self):
+        self.assertIn("replace each <code>", self.show("request_refused", filters="AREA=<code>"))
+        for options in (dict(filters="AREA=X"), dict(filters="REF=Y"),
+                        dict(search="one"), dict(letter="A"), dict(column="AREA", letter="AA"),
+                        dict(column="AREA", search="one", letter="A"),
+                        dict(column="REF"), dict(keep="TIME_PERIOD"), dict(filters="TIME_PERIOD=Y"),
+                        dict(column="VALUE"), dict(keep="STATUS"), dict(column="BAD"),
+                        dict(filters="AREA=01", keep="AREA"), dict(keep="AREA AREA"),
+                        dict(column="AREA", add="1")):
+            self.show("request_refused", **options)
+            self.client.get_availability.assert_not_called()
+        for filters in ("AREA=A$B", "A{A}=B", "AREA=A)"):
+            self.assertIn("stdata360 get", self.show("request_refused", filters=filters))
+
+    def areas(self, entries, active=None, label=None):
+        from pysdmx.model import Code, Codelist, Component, Components, Concept, Role, Schema
+        codes = Codelist(id="C", agency="A", items=[Code(id=k, name=v) for k, v in entries.items()])
+        area = Component(id="AREA", role=Role.DIMENSION, required=False, concept=Concept(id="AREA"),
+                         local_codes=codes, name=label)
+        other = [d for d in self.structure().components if d.id != "AREA"]
+        self.client.get_schema.return_value = Schema(context="dataflow", agency="A", id="F",
+                                                     components=Components([area, *other]))
+        codes = list(entries) if active is None else active
+        self.client.get_availability.return_value = self.answer(
+            [self.key("AREA", *codes), self.key("FREQ", "Y")], count=len(codes))
+
+    def test_column_prompt_names_the_column_once(self):
+        for label, prompt in ((None, "Choose AREA."), ("AREA", "Choose AREA."),
+                              ("Place", "Choose Place (AREA).")):
+            self.areas({"01": "North", "02": "South"}, label=label)
+            self.assertEqual(self.show().splitlines()[0], prompt)
+            self.assertEqual(self.show(filters="AREA=01", column="AREA", add="1").splitlines()[0],
+                             prompt.replace("Choose", "Add another code for"))
+
+    def test_unlisted_and_unsafe_codes_never_become_choices(self):
+        for bad in ("OUT", "A$B", "A{B}", "A B"):
+            entries = {"OK": "Yes"}
+            if bad != "OUT":
+                entries[bad] = "Bad"
+            for active in (["OK", bad], [bad]):
+                self.areas(entries, active)
+                text = self.show()
+                self.assertIn("outside the official list" if bad == "OUT" else "unsafe for a link", text)
+                self.assertIn(handoff.screen(bad), text)
+                self.assertNotIn("AREA=", self.result["command"])
+                self.assertTrue(all(bad not in cmd for cmd, _ in self.links))
+
+    def test_letters_search_and_totals(self):
+        self.areas({"AAA": "Zebra", "ZZZ": "Apple"})
+        self.assertIn(":ZZZ}", self.show())
+        self.assertEqual([label for _, label in self.links[:2]], ["ZZZ", "AAA"])
+        entries = {"_T": "Total", "ONE": "Álpha", "TWO": None, "THREE": "1st"}
+        entries.update({f"B{i}": f"Bravo {i}" for i in range(36)})
+        self.areas(entries)
+        text = self.show()
+        self.assertNotIn("first letter", text)
+        self.assertEqual(self.links[0][1], "_T")
+        self.assertIn("ONE", dict((title, cmd) for cmd, title in self.links))
+        entries["NEW"] = "Àlpes"
+        self.areas(entries)
+        text = self.show()
+        self.assertIn("first letter", text)
+        self.assertIn("search(", text)
+        self.assertIn("column(AREA) letter(A)", self.target("A"))
+        self.assertIn("letter(other)", self.target("other"))
+        self.assertNotIn(":ONE}", text)
+        self.assertIn(":_T}", text)
+        text = self.show(column="AREA", letter="a")
+        self.assertIn(":ONE}", text)
+        self.assertLess(text.index(":NEW}"), text.index(":ONE}"))
+        self.assertNotIn("letter(", self.target("ONE"))
+        text = self.show(column="AREA", letter="other")
+        self.assertIn(":TWO}", text)
+        self.assertIn(":THREE}", text)
+        self.assertIn(":ONE}", self.show(column="AREA", search="onE"))
+        self.assertIn(":ONE}", self.show(column="AREA", search="ÁLP"))
+        self.assertNotIn("search(", self.target("ONE"))
+        self.assertIn("No matches", self.show(column="AREA", search="none"))
+        self.assertTrue(self.target("Back to all choices").endswith("column(AREA)"))
+        entries["MORE"] = "More"
+        self.areas(entries)
+        self.show(column="AREA", filters="AREA=ONE", add="1", letter="B")
+        self.assertIn("column(AREA) letter(A) add", self.target("A"))
+        self.assertIn("AREA=ONE B0", self.target("B0"))
+
+    def test_code_cap_and_long_names(self):
+        for n in (300, 301):
+            self.areas({f"X{i}": f"Name {i}" for i in range(n)})
+            text = self.show(column="AREA", letter="N")
+            self.assertEqual(len(re.findall(r":X\d+}", text)), 300)
+            self.assertEqual("1 more. Narrow the list with search()." in text, n == 301)
+        self.areas({"A": "É{" * 601, "B": "Name"})
+        self.assertIn(handoff.screen("É{" * 601), self.show())
+
+    def test_combined_link_limit(self):
+        for n, length in ((10, 65), (3, 240)):
+            for excess in (0, 1):
+                with self.subTest(links=n, excess=excess):
+                    commands = ["x" * length] * (n - 1) + ["x" * (length + excess)]
+                    links = [("Label" * 100, command) for command in commands]
+                    rows = handoff.link_rows(links)
+                    self.assertEqual(len(rows), 1 + excess)
+                    self.assertEqual(rows[0].count("{stata "), n - excess)
+                    self.assertEqual(sum(row.count("{stata ") for row in rows), n)
+                    if excess:
+                        self.assertIn(commands[-1], rows[1])
+
+    def test_many_letters_share_the_line_budget(self):
+        entries = {str(i): chr(65 + i % 26) + str(i) for i in range(60)}
+        self.areas(entries)
+        text = self.show()
+        letters = [s for s in text.splitlines() if " letter(" in s]
+        self.assertGreater(len(letters), 1)
+        self.assertEqual(sum(s.count(" letter(") for s in letters), 26)
+        self.assertIn("Click a first letter:", letters[0])
+
+    def test_command_bounds(self):
+        for mode in ("get", "choose"):
+            for short in (False, True):
+                base = "stdata360 " + mode + (", a(A) d(F) f(AREA=)" if short else
+                                            ", agency(A) dataflow(F) filters(AREA=)")
+                for size in (253, 254):
+                    code = "X" * (size - len(base))
+                    state = handoff.Choice("A", "F", {"AREA": [code]})
+                    target = handoff.choice_command(state, mode, link=True)
+                    if short and size == 254:
+                        self.assertEqual(target, "")
+                    else:
+                        self.assertEqual(" a(" in target, short or size == 254)
+                        if size == 253:
+                            self.assertEqual(len(target.encode()), 253)
+                    self.assertIn("agency(A)", handoff.choice_command(state, mode))
+        self.areas({"A" * 300: "Long", "B": "Other"})
+        text = self.show()
+        self.assertIn("db stdata360", text)
+        self.assertIn("AREA=<code>", text)
+        self.assertNotIn("A" * 300, str(self.links))
+        for n in (4995, 4996):
+            state = handoff.Choice("A", "F", {"AREA": ["A" * n]})
+            self.assertEqual(bool(handoff.choice_command(state)), n == 4995)
 
 
 class StataTextTests(unittest.TestCase):

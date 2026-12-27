@@ -11,6 +11,8 @@
 # Usage:
 #   /bin/sh stdata360_setup.sh <status file> <home> <python version>
 #       <py-xcore address> <py-xcore version> <uv installer address> <constraints address>
+#       [prepare|compile]
+# Stata prepares first, then asks for compilation after showing progress.
 #
 # The only result is the status file: key=value lines, written under a
 # temporary name and renamed at the end. The script always exits 0, because
@@ -31,6 +33,11 @@ pyxcore_url=${4:-}
 pyxcore_version=${5:-}
 installer_url=${6:-}
 constraints=${7:-}
+phase=${8:-all}
+if [ "$#" -eq 7 ] && [ -n "$status_file" ] && [ -f "$status_file.phase" ]; then
+    IFS= read -r phase < "$status_file.phase" || phase=""
+    if [ "$phase" = all ]; then phase=""; fi
+fi
 
 # Stata opened from the Dock does not get Terminal's PATH, so the places where
 # uv usually lives are listed here. For tests only: STDATA360_SETUP_PATH, when
@@ -50,13 +57,21 @@ uv=""
 python_exec=""
 found_python=""
 found_pyxcore=""
+compiled=""
+ready_tmp=""
+ready_status=""
 
-# finish <status> [<step>]: write the status file and stop. Always exit 0.
-finish() {
+cleanup() {
     if [ "$locked" = 1 ]; then
+        if [ -n "$ready_tmp" ]; then rm -f -- "$ready_tmp"; fi
+        if [ -d "$home/setup.lock/compiled" ]; then rm -rf -- "$home/setup.lock/compiled"; fi
         remove_cache
         rmdir -- "$home/setup.lock" 2>/dev/null
     fi
+}
+
+# Keep a complete result even if the disk fills during compilation.
+write_status() {
     {
         printf 'status=%s\n' "$1"
         printf 'step=%s\n' "${2:-}"
@@ -64,10 +79,31 @@ finish() {
         printf 'python_exec=%s\n' "$python_exec"
         printf 'python_version=%s\n' "$found_python"
         printf 'pyxcore_version=%s\n' "$found_pyxcore"
+        printf 'compiled=%s\n' "$compiled"
         printf 'log=%s\n' "$log"
         printf 'home=%s\n' "$home"
-    } > "$status_file.tmp" 2>/dev/null
-    mv -f -- "$status_file.tmp" "$status_file" 2>/dev/null
+    } > "$status_file.tmp" 2>/dev/null &&
+    mv -f -- "$status_file.tmp" "$status_file" 2>/dev/null || {
+        rm -f -- "$status_file.tmp" 2>/dev/null
+        return 1
+    }
+}
+
+# finish <status> [<step>]: write the status file and stop. Always exit 0.
+finish() {
+    cleanup
+    write_status "$@"
+    exit 0
+}
+
+interrupted() {
+    trap '' HUP INT TERM
+    echo "Setup interrupted."
+    if [ -n "$ready_status" ] && [ -f "$ready" ]; then
+        compiled=failed
+        finish "$ready_status"
+    fi
+    cleanup
     exit 0
 }
 
@@ -89,7 +125,9 @@ usable_uv() {
 # major.minor as asked for, same chip type as this computer runs Stata with,
 # same py-xcore version and same address.
 describe() {
-    "$1" -I -B -c 'import importlib.metadata as m, json, platform, py_xcore; d = m.distribution("py-xcore"); r = json.loads(d.read_text("direct_url.json") or "{}"); print(platform.python_version(), platform.machine(), d.version, r.get("url", "") if "archive_info" in r else "")'
+    exec_path=$1
+    shift
+    "$exec_path" -I -B "$@" -c 'import importlib.metadata as m, json, platform, py_xcore; d = m.distribution("py-xcore"); r = json.loads(d.read_text("direct_url.json") or "{}"); print(platform.python_version(), platform.machine(), d.version, r.get("url", "") if "archive_info" in r else "")'
 }
 
 matches() {
@@ -97,9 +135,172 @@ matches() {
     [ -n "$1" ] && [ "$found_minor" = "$python_version" ] && [ "${1#* }" = "$expected" ]
 }
 
+# Keep the old ready file in place until the replacement is complete.
+write_ready() {
+    ready_tmp=$(mktemp "$env/.stdata360-ready.XXXXXX") || return 1
+    {
+        printf 'pyxcore_version=%s\npyxcore_url=%s\npyxcore_constraints=%s\n' "$pyxcore_version" "$pyxcore_url" "$constraints" &&
+        if [ "$#" -gt 0 ]; then printf '%s\n' "$1"; fi
+    } > "$ready_tmp" && chmod 644 "$ready_tmp" && mv -f -- "$ready_tmp" "$ready" || return 1
+    ready_tmp=""
+}
+
+compile_python() {
+    "$python_exec" -I -B -X utf8 - "$home" "$env" "$1" <<'PYTHON'
+import compileall
+from importlib.machinery import SourceFileLoader, SourcelessFileLoader
+from importlib.util import MAGIC_NUMBER, cache_from_source, find_spec, source_hash
+import os
+from pathlib import Path
+from py_compile import PycInvalidationMode
+import shutil
+import sys
+import sysconfig
+
+home, env = (Path(p).resolve() for p in sys.argv[1:3])
+action = sys.argv[3]
+
+
+def within(path, folder):
+    # APFS can give the same folder several spellings.
+    return any(parent.exists() and parent.samefile(folder)
+               for parent in path.resolve().parents)
+
+
+def check_cache(source, cache):
+    with open(cache, "rb") as file:
+        expected = MAGIC_NUMBER + b"\x03\x00\x00\x00" + source_hash(source.read_bytes())
+        if file.read(16) != expected:
+            raise ImportError(f"Invalid checked-hash file: {cache}.")
+    SourcelessFileLoader(source.stem, str(cache)).get_code(source.stem)
+
+
+if action == "present":
+    spec = find_spec("py_xcore")
+    if not spec or not isinstance(spec.loader, SourceFileLoader):
+        sys.exit(1)
+    source = Path(spec.origin)
+    try:
+        check_cache(source, cache_from_source(source))
+    except (OSError, ImportError, EOFError, ValueError, TypeError):
+        sys.exit(1)
+    sys.exit(0)
+
+paths = sysconfig.get_paths()
+folders = {Path(paths[k]).resolve(strict=True) for k in
+           ("stdlib", "platstdlib", "purelib", "platlib")}
+for folder in sorted(folders | {env}):
+    if not within(folder, home):
+        sys.exit(f"No files compiled: {folder} is outside {home}.")
+
+# Keep about 60 MB free beyond the measured 70 MB of compiled files.
+minimum = 128_000_000
+if shutil.disk_usage(home).free < minimum:
+    sys.exit(f"No files compiled: at least 128 MB of free space is needed in {home}.")
+
+roots = []
+for folder in sorted(folders, key=lambda path: (len(path.parts), path)):
+    if not any(folder.samefile(root) or within(folder, root) for root in roots):
+        roots.append(folder)
+
+# A linked cache folder can send writes outside home even with safe roots.
+files = []
+for root in roots:
+    for folder, dirs, names in os.walk(root):
+        if "__pycache__" in dirs:
+            dirs.remove("__pycache__")
+        if not within(Path(folder) / "__pycache__", home):
+            sys.exit(f"No files compiled: the cache beside {folder} is outside {home}.")
+        for name in sorted(names):
+            source = Path(folder) / name
+            if (source.suffix == ".py" and source.is_file() and
+                    (not source.is_symlink() or within(source, home))):
+                files.append(source)
+
+if action == "plan":
+    sys.exit(0)
+
+# Compile on the same volume under the lock. If writing fails, setup can
+# remove the whole staging folder without touching earlier compiled files.
+stage = home / "setup.lock" / "compiled"
+stage.mkdir()
+sys.pycache_prefix = str(stage)
+import pandas.io.stata
+import py_xcore
+import pysdmx.model
+
+sources = set()
+for module in tuple(sys.modules.values()):
+    spec = getattr(module, "__spec__", None)
+    if spec and isinstance(spec.loader, SourceFileLoader):
+        source = Path(spec.origin)
+        if not within(source, home):
+            sys.exit(f"No files compiled: {source} is outside {home}.")
+        sources.add(source.parent.resolve() / source.name)
+
+staged = {}
+for source in files:
+    if compileall.compile_file(source, quiet=1, force=True,
+                               invalidation_mode=PycInvalidationMode.CHECKED_HASH):
+        staged[source] = Path(cache_from_source(source))
+    else:
+        # compileall reports both syntax and write errors as false. Broken
+        # unused examples are fine; an actual write error stops the step.
+        try:
+            compile(source.read_bytes(), str(source), "exec")
+        except SyntaxError:
+            continue
+        sys.exit(f"Could not write a compiled file for {source}.")
+
+for source in sorted(sources):
+    check_cache(source, cache_from_source(source))
+
+sys.pycache_prefix = None
+destinations = {cache: Path(cache_from_source(source)) for source, cache in staged.items()}
+for target in destinations.values():
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        sys.exit(f"Could not replace {target}.")
+
+published = []
+try:
+    for cache, target in destinations.items():
+        target.parent.mkdir(exist_ok=True)
+        cache.replace(target)
+        published.append(target)
+except OSError:
+    # These are optional files written by this run. Free their space too.
+    for target in published:
+        try:
+            target.unlink()
+        except OSError as error:
+            print(error, file=sys.stderr)
+    raise
+
+print(f"Checked compiled files for {len(sources)} imported modules.")
+PYTHON
+}
+
+compile_ready() {
+    compiled=failed
+    if [ "$(sed -n '4p' "$ready")" = "compiled=checked-hash" ] && compile_python present; then
+        compiled=present
+    elif [ "$phase" = prepare ]; then
+        if compile_python plan; then compiled=pending; fi
+    elif write_status "$ready_status" && compile_python run &&
+         write_ready 'compiled=checked-hash'; then
+        compiled=made
+    fi
+    if [ "$compiled" = failed ]; then
+        echo "Compiling did not finish. Python is ready; see this log for the reason."
+    fi
+}
+
 # ---- Arguments, folder and log ----
 if [ -z "$status_file" ]; then exit 0; fi
-if [ "$#" -ne 7 ]; then finish failed arguments; fi
+case "$#:$phase" in
+    7:all|7:prepare|7:compile|8:prepare|8:compile) ;;
+    *) finish failed arguments ;;
+esac
 for value in "$home" "$python_version" "$pyxcore_url" "$pyxcore_version" "$installer_url" "$constraints"; do
     if [ -z "$value" ]; then finish failed arguments; fi
 done
@@ -123,6 +324,7 @@ if ! mkdir -- "$home/setup.lock" 2>/dev/null; then
     finish failed busy
 fi
 locked=1
+trap interrupted HUP INT TERM
 
 # ---- System ----
 if [ "$(uname -s)" != "Darwin" ]; then finish unsupported_system system; fi
@@ -149,6 +351,28 @@ if [ -e "$env" ] && [ ! -d "$env" ] && [ ! -L "$env" ]; then
     echo "$env exists and is not a folder. Nothing was deleted."
     finish failed not_ours
 fi
+
+# ---- Already set up? ----
+# Do this before looking for uv: upgrading a working Python needs no downloads.
+expected="$machine $pyxcore_version $pyxcore_url"
+if [ -f "$ready" ] && [ -x "$env/bin/python" ]; then
+    # A cut-off compiled file must not force a rebuild of working sources.
+    found=$(describe "$env/bin/python") ||
+        found=$(describe "$env/bin/python" -X "pycache_prefix=$home/setup.lock/source-only") || found=""
+    if matches "$found" && grep -Fxq "pyxcore_constraints=$constraints" "$ready"; then
+        python_exec=$env/bin/python
+        found_python=${found%% *}
+        found_pyxcore=$pyxcore_version
+        ready_status=already
+        echo "Already set up: $found"
+        compile_ready
+        finish already
+    fi
+    echo "The private Python differs from the one needed (found: $found). Rebuilding."
+fi
+# The second pass may race with another setup. Never rebuild here.
+if [ "$phase" = compile ]; then finish failed verify; fi
+
 mkdir -p -- "$home/cache" && : > "$home/cache/stdata360-cache" || finish failed cache
 # Every uv call keeps its downloads in setup's cache, its Pythons in setup's
 # folder, and copies files instead of linking them into the cache, which setup
@@ -180,20 +404,6 @@ fi
 echo "uv: $uv"
 "$uv" --version
 
-# ---- Already set up? ----
-expected="$machine $pyxcore_version $pyxcore_url"
-if [ -f "$ready" ] && [ -x "$env/bin/python" ]; then
-    found=$(describe "$env/bin/python") || found=""
-    if matches "$found" && grep -Fxq "pyxcore_constraints=$constraints" "$ready"; then
-        python_exec=$env/bin/python
-        found_python=${found%% *}
-        found_pyxcore=$pyxcore_version
-        echo "Already set up: $found"
-        finish already
-    fi
-    echo "The private Python differs from the one needed (found: $found). Rebuilding."
-fi
-
 # ---- Build ----
 # No trailing slash: if the folder is a link, only the link is removed.
 rm -rf -- "$env" || finish failed python
@@ -214,6 +424,8 @@ if ! matches "$found"; then finish failed verify; fi
 python_exec=$env/bin/python
 found_python=${found%% *}
 found_pyxcore=$pyxcore_version
-# Last step: the ready file marks a complete private Python.
-printf 'pyxcore_version=%s\npyxcore_url=%s\npyxcore_constraints=%s\n' "$pyxcore_version" "$pyxcore_url" "$constraints" > "$ready" || finish failed ready
+# Publish a usable Python first so an interruption only leaves compiling to do.
+ready_status=ready
+write_ready || finish failed ready
+compile_ready
 finish ready

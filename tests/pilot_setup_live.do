@@ -7,13 +7,14 @@
 // Data360 test service, through py-xcore.
 //   setup  the real setup: ready, Python not started
 //   use    a new session: get, then check, use the private Python by themselves
+//   check  the same check without a request to Data360
 //   again  a new session: setup reports "already set up" and changes nothing
 // The session "installer" runs the scenario setup in a folder of its own with
 // no uv to be found (pilot_expect_uv is "installed"): setup installs uv into
 // that folder with uv's installer, and uses it.
 version 16
 do `"`pilot_tests'/pilot_common.do"'
-assert inlist("`pilot_scenario'", "setup", "use", "again")
+assert inlist("`pilot_scenario'", "setup", "use", "check", "again")
 assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 
 // What the test expects, written here independently of the package files.
@@ -48,6 +49,7 @@ if "`pilot_scenario'" == "setup" {
     assert "`r(pyxcore_version)'" == "`expected_pyxcore'"
     assert substr("`r(python_version)'", 1, 5) == "3.13."
     assert "`r(restart_needed)'" == ""
+    pilot_assert_message `"`message'"' "Preparing files so stdata360 starts faster."
     display as text `"uv used: `r(uv)'"'
     if "`pilot_expect_uv'" == "installed" {
         assert `"`r(uv)'"' == `"`pilot_home'/uv/uv"'
@@ -61,6 +63,7 @@ if "`pilot_scenario'" == "setup" {
     file close `fh'
     confirm file `"`ready'"'
     pilot_assert_message `"`ready'"' "pyxcore_constraints=`constraints'"
+    pilot_assert_message `"`ready'"' "compiled=checked-hash"
     mata: st_local("cache", strofreal(direxists(st_local("pilot_home") + "/cache")))
     assert `cache' == 0
     // Setup never starts Python and never changes Stata's Python setting.
@@ -87,6 +90,9 @@ if "`pilot_scenario'" == "use" {
         confirm numeric variable TIME_PERIOD OBS_VALUE
         assert _N == `rows'
     }
+}
+
+if inlist("`pilot_scenario'", "use", "check") {
     pilot_capture `"`message'"' stdata360 check
     assert r(rc) == 0
     assert `"`r(python_exec)'"' == `"`private'"'
@@ -100,12 +106,15 @@ if "`pilot_scenario'" == "use" {
 // again
 quietly checksum `"`ready'"'
 local ready_sum = r(checksum)
+pilot_setup_snapshot `"`pilot_home'"' `"`pilot_work'/before.txt"'
 pilot_capture `"`message'"' stdata360 setup
 assert r(rc) == 0
 assert "`r(status)'" == "already"
 pilot_assert_message `"`message'"' "already set up. Nothing was changed."
 quietly checksum `"`ready'"'
 assert r(checksum) == `ready_sum'
+pilot_setup_snapshot `"`pilot_home'"' `"`pilot_work'/after.txt"'
+assert fileread(`"`pilot_work'/before.txt"') == fileread(`"`pilot_work'/after.txt"')
 confirm file `"`pilot_home'/python/pilot-marker"'
 quietly python query
 assert r(initialized) == 0

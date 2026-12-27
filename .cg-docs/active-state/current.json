@@ -1,45 +1,50 @@
 {
   "schemaVersion": "compound-gpid-active-state-v1",
-  "updatedAt": "2026-12-26T00:00:00Z",
+  "updatedAt": "2026-12-27T00:00:00Z",
   "workflow": "/cg-work",
   "status": "completed",
-  "branch": "feat/list-datasets-and-codes",
-  "plan": ".cg-docs/plans/2026-12-25-list-datasets-and-codes.md",
-  "executionReport": ".cg-docs/work-reports/2026-12-25-list-datasets-and-codes.md",
+  "branch": "feat/guided-choice",
+  "plan": ".cg-docs/plans/2026-12-26-guided-choice.md",
+  "executionReport": ".cg-docs/work-reports/2026-12-26-guided-choice.md",
   "currentPhase": null,
   "evidenceStatus": [
     {
       "id": "V1",
       "status": "passed",
-      "ref": "182 Python tests"
+      "ref": "241 Python tests"
     },
     {
       "id": "V2",
       "status": "passed",
-      "ref": "ten offline Stata cases"
+      "ref": "14 offline Stata cases"
     },
     {
       "id": "V3",
       "status": "passed",
-      "ref": "live lists, codes and periods equal py-xcore's answers and complete downloads"
+      "ref": "choose-live and the old live cases equal py-xcore's own answers and the downloads"
     },
     {
       "id": "V4",
       "status": "passed",
-      "ref": "execution report: 22 deliberate errors, all caught"
+      "ref": "dialog-window, in Stata's own window"
     },
     {
       "id": "V5",
       "status": "passed",
-      "ref": "execution report: independent review, no open finding"
+      "ref": "execution report: 55 deliberate errors, 3 harmless, the others caught"
     },
     {
       "id": "V6",
+      "status": "passed",
+      "ref": "execution report: four independent reviews, no open finding"
+    },
+    {
+      "id": "V7",
       "status": "pending",
       "ref": "commit status local/pilot-checks on the pull request's final commit"
     },
     {
-      "id": "V7",
+      "id": "V8",
       "status": "pending",
       "ref": "the owner's test before the merge; recorded on the pull request"
     }

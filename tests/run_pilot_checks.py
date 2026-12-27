@@ -13,18 +13,23 @@ failure.
 Every Stata session also gets ``STDATA360_HOME`` inside the run folder, so the
 real ``~/.local/share/stdata360`` (stdata360's private Python) never affects a
 case and is never changed. Where a case needs a complete private Python
-without downloads, the runner builds a stand-in of links to the tested
-Python's environment; it never writes into that environment, and after each
-case it checks that the environment and its py-xcore are still in place.
+without downloads, the runner builds a stand-in using the tested Python.
+Setup tests get their own library copies, so compiling cannot write to the
+tested Python. The runner compares that environment before and after.
 
 Example:
     python tests/run_pilot_checks.py --case install check \
         --stata <stata program> --python <tested python> \
         --run-dir <new empty folder outside the repository>
 
-Cases: install, check, guidance, list-offline, get-offline, get-preserve, regression, setup-offline,
-sessions and hosted run offline; list-live, get-live and setup-live need --live (setup-live downloads
+Offline cases: install, check, guidance, list-offline, dialog-offline, get-offline,
+get-preserve, regression, setup-offline, setup-full-offline, setup-compile-offline,
+sessions, hosted and choose-offline (follow links with a guarded stand-in).
+Live cases need --live: choose-live (follow links and compare each screen with
+independent py-xcore answers), list-live, get-live and setup-live (downloads
 uv's Python and py-xcore, about 270 MB, into the run folder).
+
+Request dialog-window explicitly to test in a separate Mac window.
 
 To add a case, write a function that takes a ``Context`` and returns a list of
 ``Outcome`` and register it with ``@case("<name>")``. Cases that start Stata
@@ -210,6 +215,45 @@ def run_stata(ctx: Context, folder: Path, do_name: str, *, empty_path: bool = Fa
     return log.read_text(encoding="utf-8", errors="replace")
 
 
+def run_window(ctx: Context, folder: Path, home: Path) -> str:
+    """Use a new background window. Only our unique do-file identifies it."""
+    import signal
+
+    app = Path(ctx.stata).parents[2]
+    launch = folder / f"window_{ctx.token}.do"
+    launch.write_text(f'version 16\ncd {stata_quote(str(folder))}\n'
+                      'log using session.log, text replace\ncapture noisily do session.do\n'
+                      'display "Window result " _rc\nlog close\nexit, clear STATA\n')
+    def processes():
+        lines = subprocess.check_output(["ps", "-axo", "pid=,command="], text=True).splitlines()
+        return {int(pid): cmd for pid, cmd in (line.split(None, 1) for line in lines)
+                if cmd.startswith(str(app / "Contents/MacOS/StataMP"))}
+
+    before = processes()
+    say(f"Stata windows before: {sorted(before)}")
+    command = ["open", "-g", "-n", "-W", "-a", str(app), "--env", f"STDATA360_HOME={home}",
+               "--env", "PYTHONDONTWRITEBYTECODE=1", "--args", "do", str(launch)]
+    try:
+        subprocess.run(command, cwd=folder, stdin=subprocess.DEVNULL, timeout=75, check=True)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        say(f"Window did not finish normally: {error}")
+    finally:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            own = [pid for pid, cmd in processes().items()
+                   if pid not in before and cmd.endswith(f" do {launch}")]
+            if not own:
+                break
+            for pid in own:
+                try:
+                    os.kill(pid, sig)
+                except ProcessLookupError:
+                    pass
+            time.sleep(1)
+        say(f"Stata windows after: {sorted(processes())}")
+    log = folder / "session.log"
+    return log.read_text(errors="replace") if log.exists() else "No window log."
+
+
 def run_terminal(ctx: Context, folder: Path, home: Path, scenario: str) -> str:
     """Interrupt a foreground request, then retry in the same terminal."""
     import pty
@@ -247,7 +291,11 @@ def run_terminal(ctx: Context, folder: Path, home: Path, scenario: str) -> str:
         wait_until(lambda: output.endswith(b". "))
         os.write(fd, b"quietly do session.do\n")
         wait_until(lambda: (folder / "next.txt").is_file() and output.endswith(b". "))
-        if scenario == "list_interrupt":
+        if scenario == "dialog_interrupt":
+            os.write(fd, b"capture noisily stdata360 dialog_fill, agency(A) dataflow(F)\n")
+        elif scenario == "choose_interrupt":
+            os.write(fd, b"capture noisily stdata360 choose, agency(A) dataflow(F)\n")
+        elif scenario == "list_interrupt":
             os.write(fd, b"capture noisily stdata360 describe, agency(A) dataflow(F) frame(interrupted)\n")
         else:
             os.write(fd, b"capture noisily stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) "
@@ -399,11 +447,29 @@ def check_calls(folder: Path) -> str:
         scenario = call["scenario"]
         if call["network"] or call["real"]:
             return f"Unexpected call: {call}"
-        if scenario in ("interrupt", "describe:interrupt"):
+        if scenario in ("interrupt", "describe:interrupt", "choose:interrupt", "dialog:interrupt"):
             if not call.get("interrupted"):
                 return "The stand-in did not receive the interrupt"
         elif not call.get("complete") and scenario not in ("value_error", "key_error"):
             return f"Child failed: {call}"
+        if scenario.startswith(("choose:", "download:")):
+            mode = "get" if scenario.startswith("download:") else "choose"
+            count = int(scenario != "choose:untested")
+            methods = [name for name, args, options in call["requests"]]
+            allowed = [["get_data"]] if mode == "get" else [
+                ["get_schema"] + ["get_availability"] * n for n in range(3)]
+            if (call["mode"] != mode or methods not in (allowed if count else [[]])
+                    or len(call["factory"]) != count or call["closed"] != count):
+                return f"Unexpected guided request: {call}"
+            continue
+        if scenario.startswith("dialog:"):
+            count = int(scenario != "dialog:untested")
+            if scenario == "dialog:interrupt":
+                continue
+            if (call["mode"] not in ("choose", "get") or len(call["factory"]) != count
+                    or call["closed"] != count):
+                return f"Unexpected dialog request: {call}"
+            continue
         if scenario.startswith(("datasets:", "describe:")):
             problem = check_listing_call(call)
             if problem:
@@ -422,17 +488,67 @@ def check_calls(folder: Path) -> str:
     return ""
 
 
-def write_standin_uv(ctx: Context, folder: Path) -> Path:
+def small_python_runtime(python: str, folder: Path) -> Path:
+    """Copy the interpreter and only the standard modules these checks use."""
+    probe = """\
+import compileall, dataclasses, decimal, encodings.ascii, importlib.metadata, json
+import pathlib, platform, shutil, signal, sys, sysconfig, traceback, unicodedata, zlib
+importlib.metadata.version("py-xcore")
+platform.machine()
+sysconfig.get_paths()
+base = pathlib.Path(sys.base_prefix).resolve()
+files = [pathlib.Path(m.__file__) for m in tuple(sys.modules.values())
+         if getattr(m, '__file__', None)]
+print(json.dumps([str(base), str(pathlib.Path(sys._base_executable).resolve().relative_to(base)),
+                  sorted({str(p.relative_to(base)) for p in files
+                          if p.is_relative_to(base) and p.is_file()})]))
+"""
+    base, executable, files = json.loads(subprocess.check_output(
+        [python, "-I", "-B", "-c", probe], stdin=subprocess.DEVNULL, text=True))
+    root = Path(base)
+    (folder / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" /
+     "lib-dynload").mkdir(parents=True, exist_ok=True)
+    files.extend(str(path.relative_to(root)) for path in (root / "lib").glob("*.dylib"))
+    for name in [executable, *files]:
+        target = folder / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / name, target)
+    return Path(executable)
+
+
+def write_standin_uv(ctx: Context, folder: Path, *, small: bool = False) -> Path:
     """Write a stand-in uv for the setup cases; return its folder.
 
     ``venv --help`` mentions ``--managed-python``; ``venv <env>`` builds the
-    stand-in private Python of links (without the ready file, which the setup
-    script writes); ``pip install`` does nothing. With ``STANDIN_MODE=verify_fail``
+    stand-in private Python with its own copies of both library folders;
+    ``pip install`` does nothing. With ``STANDIN_MODE=verify_fail``
     the Python it builds cannot answer, so the script's verification fails;
     with ``STANDIN_MODE=pip_fail`` the install step fails.
     Each call is recorded in ``uv-calls.log`` next to the program.
     """
-    source = tested_environment(ctx)
+    libraries = tested_environment(ctx) / "lib"
+    if small:
+        base = folder / "small-base"
+        executable = small_python_runtime(ctx.python, base)
+        libraries = folder / "small-lib"
+        site = libraries / "python3.13" / "site-packages"
+        for name in ("py_xcore/__init__.py", "pandas/__init__.py", "pandas/io/__init__.py",
+                     "pandas/io/stata.py", "pysdmx/__init__.py", "pysdmx/model.py"):
+            module = site / name
+            module.parent.mkdir(parents=True, exist_ok=True)
+            module.touch()
+        info = site / "py_xcore-0.9.0.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text("Name: py-xcore\nVersion: 0.9.0\n")
+        (info / "direct_url.json").write_text(json.dumps({
+            "url": "https://github.com/tonyfujs/py-xcore/archive/refs/tags/v0.9.0.zip",
+            "archive_info": {},
+        }))
+    else:
+        base = Path(subprocess.check_output(
+            [ctx.python, "-I", "-B", "-c", "import sys; print(sys.base_prefix)"],
+            text=True, stdin=subprocess.DEVNULL).strip()).resolve()
+        executable = Path(ctx.python).resolve().relative_to(base)
     bin_folder = folder / "bin"
     bin_folder.mkdir(parents=True)
     calls = shlex.quote(str(bin_folder / "uv-calls.log"))
@@ -451,9 +567,32 @@ def write_standin_uv(ctx: Context, folder: Path) -> Path:
         '            chmod +x "$last/bin/python"',
         "            exit 0",
         "        fi",
-        f'        ln -s {shlex.quote(ctx.python)} "$last/bin/python"',
-        f'        cp {shlex.quote(str(source / "pyvenv.cfg"))} "$last/pyvenv.cfg"',
-        f'        ln -s {shlex.quote(str(source / "lib"))} "$last/lib"',
+        f'        cp -cR {shlex.quote(str(base))} "$last/base" || exit 1',
+        f'        cp -cR {shlex.quote(str(libraries))} "$last/lib" || exit 1',
+        f'        ln -s {shlex.quote(f"../base/{executable}")} "$last/bin/python" || exit 1',
+        '        printf "home = %s\\ninclude-system-site-packages = false\\n" "$last/base/bin" > "$last/pyvenv.cfg" || exit 1',
+        '        case "${STANDIN_MODE:-}" in',
+        '            compile_fail)',
+        '                cache="$last/lib/python3.13/site-packages/py_xcore/__pycache__"',
+        '                mkdir -p "$cache"',
+        '                rm -f "$cache/__init__.cpython-313.pyc"',
+        '                mkdir "$cache/__init__.cpython-313.pyc" || exit 1 ;;',
+        '            compile_outside)',
+        '                outside="${last%/*}-outside"',
+        '                mv "$last/lib" "$outside" && ln -s "$outside" "$last/lib" || exit 1 ;;',
+        '            compile_stop)',
+        '                mv "$last/bin/python" "$last/bin/real-python" || exit 1',
+        '                cat > "$last/bin/python" <<\'PYTHON\'',
+        '#!/bin/sh',
+        'if [ "${5:-}" = "-" ] && [ "${8:-}" = run ] && [ ! -f "${0%/*}/pilot-stopped" ]; then',
+        '    : > "${0%/*}/pilot-stopped"',
+        '    kill -TERM "$PPID"',
+        '    exit 143',
+        'fi',
+        'exec "${0%/*}/real-python" "$@"',
+        'PYTHON',
+        '                chmod +x "$last/bin/python" || exit 1 ;;',
+        '        esac',
         "        ;;",
         '    pip) if [ "${STANDIN_MODE:-}" = "pip_fail" ] && [ "${2:-}" = "install" ]; then exit 1; fi ;;',
         "esac",
@@ -535,8 +674,10 @@ def run_session(ctx: Context, case_name: str, session: Session) -> Outcome:
         say(f"[{name}] FAILURE: {error}")
         return Outcome(name, False, str(error))
     started = time.monotonic()
-    if session.scenario in ("interrupt", "list_interrupt"):
+    if session.scenario in ("interrupt", "list_interrupt", "choose_interrupt", "dialog_interrupt"):
         log = run_terminal(ctx, folder, home, session.scenario)
+    elif case_name == "dialog-window":
+        log = run_window(ctx, folder, home)
     elif case_name == "hosted":
         log = run_hosted(ctx, folder, home)
     else:
@@ -784,6 +925,44 @@ def guidance_case(ctx: Context) -> list[Outcome]:
     ])
 
 
+@case("choose-offline")
+def choose_offline_case(ctx: Context) -> list[Outcome]:
+    """Exercise each screen in Stata, including failed requests and Break."""
+    script = "pilot_choose_offline.do"
+    return run_sessions(ctx, "choose-offline", [
+        *[Session(name, script, name, private="child") for name in
+          ("walk", "options", "lists", "limits80", "limits255", "empty", "errors", "broken")],
+        Session("break", script, "choose_interrupt", private="child"),
+        Session("no-python", script, "no_python", python="none"),
+        Session("unsupported", script, "unsupported", python="unsupported"),
+        Session("missing", script, "missing", python="bare"),
+    ])
+
+
+@case("dialog-offline")
+def dialog_offline_case(ctx: Context) -> list[Outcome]:
+    """Fill the same arrays without a window. Never contact the service."""
+    return run_sessions(ctx, "dialog-offline", [
+        Session("arrays", "pilot_dialog.do", "arrays", private="child"),
+        Session("break", "pilot_dialog.do", "dialog_interrupt", private="child"),
+        Session("no-python", "pilot_dialog.do", "no_python", python="none"),
+        *([Session("unsupported", "pilot_dialog.do", "unsupported", python="unsupported")]
+          if ctx.unsupported_python else []),
+        *([Session("missing", "pilot_dialog.do", "missing", python="bare")] if ctx.bare_python else []),
+    ])
+
+
+@case("dialog-window")
+def dialog_window_case(ctx: Context) -> list[Outcome]:
+    """This case requires an explicit request and a Mac desktop."""
+    if (sys.platform != "darwin" or not Path(ctx.stata).with_name("StataMP").is_file()
+            or Path("/dev/console").stat().st_uid != os.getuid()):
+        return [Outcome("dialog-window", False, "NOT RUN: no Stata window available.")]
+    return run_sessions(ctx, "dialog-window", [
+        Session("window", "pilot_dialog_window.do", "window", private="child"),
+    ])
+
+
 @case("list-offline")
 def list_offline_case(ctx: Context) -> list[Outcome]:
     """Check the three listings, preflight errors, failed copies and Break."""
@@ -816,6 +995,18 @@ def get_preserve_case(ctx: Context) -> list[Outcome]:
     ])
 
 
+@case("setup-full-offline")
+def setup_full_offline_case(ctx: Context) -> list[Outcome]:
+    """Compile one full copy of both library trees, separate from the smaller cases."""
+    case_name = "setup-full-offline"
+    standin = write_standin_uv(ctx, ctx.run_dir / case_name)
+    return run_sessions(ctx, case_name, [
+        Session("main", "pilot_setup.do", "main",
+                environment={"STDATA360_SETUP_PATH": f"{standin}:{SYSTEM_PATH}"},
+                values={"uv_calls": str(standin / "uv-calls.log")}),
+    ])
+
+
 @case("setup-offline")
 def setup_offline_case(ctx: Context) -> list[Outcome]:
     """``stdata360 setup`` from a ``net install`` copy, with a stand-in uv: no downloads.
@@ -826,23 +1017,21 @@ def setup_offline_case(ctx: Context) -> list[Outcome]:
     """
     folder = ctx.run_dir / "setup-offline"
     try:
-        standin = write_standin_uv(ctx, folder)
+        standin = write_standin_uv(ctx, folder, small=True)
         # A second stand-in, in a folder whose name has spaces, for the run
         # with spaces in every path (its uv calls are counted on their own).
-        standin_spaces = write_standin_uv(ctx, folder / "stand-in with spaces")
+        standin_spaces = write_standin_uv(ctx, folder / "stand-in with spaces", small=True)
         source_no_network = offline_source(ctx, folder)
     except (OSError, ValueError) as error:
         say(f"[setup-offline] FAILURE: {error}")
         return [Outcome("setup-offline/stand-in", False, str(error))]
     with_uv = {"STDATA360_SETUP_PATH": f"{standin}:{SYSTEM_PATH}"}
-    calls = {"uv_calls": str(standin / "uv-calls.log")}
     with_uv_spaces = {"STDATA360_SETUP_PATH": f"{standin_spaces}:{SYSTEM_PATH}"}
     calls_spaces = {"uv_calls": str(standin_spaces / "uv-calls.log")}
     guards = {"system_path": SYSTEM_PATH, "standin": str(standin)}
     other = ctx.bare_python or "/usr/bin/python3"
     other_python = {"__PYVENV_LAUNCHER__": other, "PYTHONEXECUTABLE": other}
     return run_sessions(ctx, "setup-offline", [
-        Session("main", "pilot_setup.do", "main", environment=with_uv, values=calls),
         # The two Mac settings must not make setup rebuild a good private Python.
         Session("main-spaces", "pilot_setup.do", "main",
                 environment={**with_uv_spaces, **other_python},
@@ -859,6 +1048,19 @@ def setup_offline_case(ctx: Context) -> list[Outcome]:
         Session("unsafe-folder", "pilot_setup.do", "unsafe_folder", home="unsafe/home$folder",
                 environment=with_uv),
         Session("messages", "pilot_setup.do", "messages"),
+    ])
+
+
+@case("setup-compile-offline")
+def setup_compile_offline_case(ctx: Context) -> list[Outcome]:
+    """Run the compile recovery checks separately so each case stays short."""
+    case_name = "setup-compile-offline"
+    standin = write_standin_uv(ctx, ctx.run_dir / case_name, small=True)
+    return run_sessions(ctx, case_name, [
+        Session(scenario, "pilot_setup.do", scenario,
+                environment={"STDATA360_SETUP_PATH": f"{standin}:{SYSTEM_PATH}",
+                             "STANDIN_MODE": scenario})
+        for scenario in ("compile_fail", "compile_outside", "compile_stop")
     ])
 
 
@@ -993,6 +1195,36 @@ def setup_live_case(ctx: Context) -> list[Outcome]:
                             f"{size / 1e6:.0f} MB in {folder}"))
     outcomes.append(Outcome("setup-live/profiles-unchanged", profile_state() == profiles_before,
                             "the user's shell profile files have the same size and time"))
+    return outcomes
+
+
+@case("choose-live", live=True)
+def choose_live_case(ctx: Context) -> list[Outcome]:
+    """Compare every click with a fresh query and each download with the last screen."""
+    from pilot_choose_reference import PATHS, ServiceChange
+
+    folder = ctx.run_dir / "choose-live" / "reference"
+    folder.mkdir(parents=True)
+    outcomes = []
+    for name, (_, flow, _) in PATHS.items():
+        log = folder / (name + ".log")
+        with log.open("w", encoding="utf-8") as stream:
+            result = subprocess.run([ctx.python, "-B", str(TESTS / "pilot_choose_reference.py"), name],
+                                    cwd=folder, stdin=subprocess.DEVNULL, stdout=stream,
+                                    stderr=subprocess.STDOUT, timeout=SESSION_TIMEOUT)
+        reference = f"choose-live/reference/{name}"
+        say(f"[{reference}] log: {log}")
+        say(log.read_text(encoding="utf-8"))
+        outcomes.append(Outcome(reference, result.returncode == 0, str(log)))
+        if result.returncode == ServiceChange.exit_code:
+            # Fail this path but still check the other datasets.
+            continue
+        if result.returncode:
+            break
+        outcomes.append(run_session(ctx, "choose-live", Session(
+            name, "pilot_choose_live.do", flow, values={"reference": str(folder / (name + ".json"))})))
+        if not outcomes[-1].passed:
+            break
     return outcomes
 
 
@@ -1136,6 +1368,9 @@ def main(arguments: list[str] | None = None) -> int:
     )
     requested = list(CASES) if "all" in options.case else list(dict.fromkeys(options.case))
 
+    if "dialog-window" not in options.case and "dialog-window" in requested:
+        requested.remove("dialog-window")
+
     before = record_environment(ctx, "environment-before")
     files_before = real_install_files(before)
     real_home_before = top_state(REAL_HOME)
@@ -1146,8 +1381,8 @@ def main(arguments: list[str] | None = None) -> int:
                                 f"the tested Python's libraries could not be read: "
                                 f"{expected_packages}"))
         expected_packages = {}
-    # Every file of the tested environment (C3), not only its py-xcore: a
-    # stand-in private Python links to its lib folder.
+    # Compare names, sizes and times, so changes to the tested Python's
+    # compiled files would be caught even if its library versions match.
     try:
         venv_folder: Path | None = tested_environment(ctx)
     except ValueError:

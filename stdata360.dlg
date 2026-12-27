@@ -1,0 +1,375 @@
+// stdata360. The open dialog owns the choices. Python decides what they mean.
+VERSION 16.0
+SYNCHRONOUS_ONLY
+POSITION . . 720 510
+
+SCRIPT PREINIT
+BEGIN
+    create ARRAY dataset_t
+    create ARRAY dataset_v
+    create ARRAY column_t
+    create ARRAY column_v
+    create ARRAY code_t
+    create ARRAY code_v
+    create STRING flow
+    create STRING filters
+    create STRING kept
+    create STRING focus
+    create STRING first
+    create STRING last
+    create STRING rows
+    create STRING allowed
+    create STRING notice
+    create STRING download_cmd
+    create STRING shown
+    create STRING arrived
+    create STRING destination
+    create STRING receipt
+    create STRING operation
+    create BOOLEAN restoring
+    create BOOLEAN busy
+    create BOOLEAN ready
+END
+
+DIALOG main, title("stdata360 - Find and download Data360 data")
+BEGIN
+    TEXT     tx_a       10  10  60   ., label("Agency")
+    EDIT     agency     70   @ 130   ., default("WB.DEC") nomemory onchange(program reset_agency)
+    BUTTON   list      210   @ 120   ., label("List datasets") onpush(program datasets)
+    TEXT     tx_d       10  42  60   ., label("Dataset")
+    COMBOBOX dataset    70   @ 640   ., dropdownlist nomemory contents(dataset_t) values(dataset_v) onselchange(program new_flow)
+    GROUPBOX left       10  74 340 266, label("1. Columns and choices")
+    LISTBOX  col        20  96 320 232, nomemory contents(column_t) values(column_v) onselchange(program open_column)
+    GROUPBOX right     360  74 350 266, label("2. Codes")
+    LISTBOX  code      370  96 330 198, nomemory contents(code_t) values(code_v) ondblclick(program pick)
+    BUTTON   choose    370 302 100   ., label("Choose") onpush(program pick)
+    BUTTON   add       483   @ 100   ., label("Add") onpush(program add_code)
+    BUTTON   keep      596   @ 104   ., label("Keep all") onpush(program keep_all)
+    TEXT     tx_n       10 350 570   ., label("")
+    BUTTON   restart   590   @ 120   ., label("Start again") onpush(program restart)
+    TEXT     tx_s       10 382  70   ., label("From year")
+    EDIT     start      80   @  65   ., nomemory numonly option(start)
+    TEXT     tx_e      160   @  55   ., label("To year")
+    EDIT     end       215   @  65   ., nomemory numonly option(end)
+    TEXT     tx_f      300   @  90   ., label("Frame name")
+    EDIT     frame     390   @ 170   ., nomemory option(frame) onchange(program show_command)
+    BUTTON   get       590   @ 120   ., label("Download") onpush(program download)
+    TEXTBOX  preview    10 417 700  83, label("")
+END
+
+COPY copy1, uaction(command)
+CANCEL cancel1
+HELP help1, view("help stdata360")
+
+PROGRAM reset_agency
+BEGIN
+    if !busy {
+        call busy.settrue
+        call dataset_t.Arrdropall
+        call dataset_v.Arrdropall
+        call column_t.Arrdropall
+        call column_v.Arrdropall
+        call code_t.Arrdropall
+        call code_v.Arrdropall
+        call main.dataset.repopulate
+        call main.col.repopulate
+        call main.code.repopulate
+        call flow.setvalue ""
+        call filters.setvalue ""
+        call kept.setvalue ""
+        call focus.setvalue ""
+        call first.setvalue ""
+        call last.setvalue ""
+        call rows.setvalue ""
+        call allowed.setvalue ""
+        call notice.setvalue ""
+        call download_cmd.setvalue ""
+        call main.start.setvalue ""
+        call main.end.setvalue ""
+        call main.frame.setvalue ""
+        call main.tx_n.setlabel ""
+        call main.right.setlabel "2. Codes"
+        call main.preview.setlabel ""
+        call busy.setfalse
+    }
+END
+
+PROGRAM datasets
+BEGIN
+    if !busy {
+        call operation.setvalue "list"
+        call program request
+    }
+END
+
+PROGRAM new_flow
+BEGIN
+    if !busy & !restoring & main.dataset {
+        if main.dataset.iseq("!") {
+            call program restore_selection
+            exit
+        }
+        if main.dataset.iseq("?") {
+            call program restore_selection
+            stopbox stop "Choose another dataset. This one cannot be used."
+        }
+        call operation.setvalue "restart"
+        call program request
+    }
+END
+
+PROGRAM restart
+BEGIN
+    if !busy {
+        if !flow {
+            stopbox stop "List the datasets and choose one first."
+        }
+        call program new_flow
+    }
+END
+
+PROGRAM open_column
+BEGIN
+    if !busy & !restoring & flow & main.col {
+        // A restored selection can notify us again after the request finishes.
+        if main.col.iseq(focus) {
+            exit
+        }
+        if main.col.iseq("!") {
+            call program restore_selection
+            exit
+        }
+        if main.col.iseq("?") {
+            call program restore_selection
+            stopbox stop "Choose another column. This one cannot be changed."
+        }
+        call operation.setvalue "open"
+        call program request
+    }
+END
+
+PROGRAM pick
+BEGIN
+    if !busy {
+        call operation.setvalue "pick"
+        call program choose_code
+    }
+END
+
+PROGRAM add_code
+BEGIN
+    if !busy {
+        call operation.setvalue "add"
+        call program choose_code
+    }
+END
+
+PROGRAM choose_code
+BEGIN
+    if !flow {
+        stopbox stop "List the datasets and choose one first."
+    }
+    if !focus {
+        stopbox stop "Choose a column first."
+    }
+    if !main.code | main.code.iseq("!") {
+        stopbox stop "Choose a code first."
+    }
+    if main.code.iseq("?") {
+        stopbox stop "Choose another code. This one cannot be used."
+    }
+    call program request
+END
+
+PROGRAM keep_all
+BEGIN
+    if !busy {
+        if !flow {
+            stopbox stop "List the datasets and choose one first."
+        }
+        if !focus {
+            stopbox stop "Choose a column first."
+        }
+        call operation.setvalue "keep"
+        call program request
+    }
+END
+
+// Selecting a row can itself start a request. Restore only populated lists.
+PROGRAM restore_selection
+BEGIN
+    call restoring.settrue
+    if flow {
+        call flow.withvalue main.dataset.setvalue "@"
+        if focus {
+            call focus.withvalue main.col.setvalue "@"
+        }
+        else {
+            call main.col.setvalue "!"
+        }
+    }
+    else {
+        if main.dataset {
+            call main.dataset.setvalue "!"
+        }
+    }
+    call restoring.setfalse
+END
+
+PROGRAM request
+BEGIN
+    if _stbusy {
+        call program restore_selection
+        stopbox stop "Stata is busy. Try again when it has finished."
+    }
+    call busy.settrue
+    put "stdata360 dialog_fill, agency(" main.agency ")"
+    if operation.iseq("restart") {
+        put " dataflow(" main.dataset ")"
+    }
+    else {
+        if !operation.iseq("list") {
+            put " dataflow(" flow ") filters(" filters ") keep(" kept ")"
+            optionarg main.start
+            optionarg main.end
+            if operation.iseq("open") {
+                put " column(" main.col ")"
+            }
+            else {
+                put " column(" focus ")"
+                if !operation.iseq("years") {
+                    put " action(" operation ")"
+                    if !operation.iseq("keep") {
+                        put " code(" main.code ")"
+                    }
+                }
+            }
+        }
+    }
+    stata hidden immediate
+    if _rc {
+        call program restore_selection
+        call busy.setfalse
+        stopbox stop "Could not update the choices. See the Results window."
+    }
+    call flow.setvalue r(dataflow)
+    call main.agency.setvalue r(agency)
+    call filters.setvalue r(filters)
+    call kept.setvalue r(keep)
+    call focus.setvalue r(column)
+    call first.setvalue r(start)
+    call last.setvalue r(end)
+    call rows.setvalue r(rows)
+    call allowed.setvalue r(allowed)
+    call notice.setvalue r(notice)
+    call download_cmd.setvalue r(command)
+    if operation.iseq("list") {
+        call main.dataset.repopulate
+        call main.dataset.setvalue "!"
+    }
+    call main.col.repopulate
+    call main.code.repopulate
+    call main.code.setvalue "!"
+    call program restore_selection
+    if focus {
+        call focus.withvalue main.right.setlabel "2. Codes for @"
+    }
+    else {
+        call main.right.setlabel "2. Codes"
+    }
+    call main.start.setvalue r(start)
+    call main.end.setvalue r(end)
+    call notice.withvalue main.tx_n.setlabel "@"
+    call program show_command
+    call busy.setfalse
+    if operation.iseq("years") {
+        stopbox stop "The years changed. Check the number of rows, then press again."
+    }
+END
+
+PROGRAM show_command
+BEGIN
+    call download_cmd.withvalue shown.setvalue "@"
+    if download_cmd & main.frame & main.frame.isvalidname() {
+        call main.frame.withvalue shown.append " frame(@)"
+    }
+    call shown.withvalue main.preview.setlabel "@"
+END
+
+// The first press after editing the years asks for a new count only.
+PROGRAM check_years
+BEGIN
+    call ready.setfalse
+    if _stbusy {
+        stopbox stop "Stata is busy. Try again when it has finished."
+    }
+    call notice.withvalue main.tx_n.setlabel "@"
+    if !flow {
+        stopbox stop "List the datasets and choose one first."
+    }
+    if !main.start.iseq(first) | !main.end.iseq(last) {
+        call operation.setvalue "years"
+        call program request
+        exit
+    }
+    if main.frame & !main.frame.isvalidname() {
+        stopbox stop "Enter a valid Stata frame name."
+    }
+    call program show_command
+    call ready.settrue
+END
+
+PROGRAM command
+BEGIN
+    if busy {
+        exit 1
+    }
+    call program check_years
+    if !ready {
+        exit 1
+    }
+    if !download_cmd {
+        stopbox stop "No command is available. Try stdata360 describe."
+    }
+    put shown
+END
+
+PROGRAM download
+BEGIN
+    if !busy {
+        call program check_years
+        if !ready {
+            exit
+        }
+        if !allowed.iseq("1") {
+            if rows.iseq("") {
+                stopbox stop "Rows not known. Try stdata360 describe."
+            }
+            if rows.iseq("0") {
+                stopbox stop "0 rows. Change the choices or the years."
+            }
+            stopbox stop "Too many rows. Make one more choice or change the years."
+        }
+        call busy.settrue
+        // Only hidden immediate returns the error here. Print the same command first.
+        put "display as text " `"""' shown `"""'
+        stata hidden immediate
+        if _rc {
+            call busy.setfalse
+            stopbox stop "Could not show the command. See the Results window."
+        }
+        clear
+        put shown
+        stata hidden immediate
+        if _rc {
+            call busy.setfalse
+            stopbox stop "Download failed. See the Results window."
+        }
+        call arrived.setvalue r(N)
+        call destination.setvalue r(frame)
+        call arrived.withvalue receipt.setvalue "Downloaded @ rows into frame "
+        call destination.withvalue receipt.append "@."
+        call receipt.withvalue main.tx_n.setlabel "@"
+        call busy.setfalse
+    }
+END

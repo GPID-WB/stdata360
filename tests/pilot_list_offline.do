@@ -112,11 +112,11 @@ else if "`pilot_scenario'" == "tables" {
             assert r(N) == `n' & "`r(frame)'" == "`frame'" & "`r(agency)'" == "`agency'"
             assert "`r(dataflow)'" == "`dataflow'" & "`r(column)'" == "`column'"
             assert "`r(endpoint)'" == "https://idpms-qa.worldbank.org/disseminate/sdmx"
-            assert "`r(version)'" == "0.6.0" & "`r(pyxcore_version)'" == "0.9.0"
+            assert "`r(version)'" == "0.7.0" & "`r(pyxcore_version)'" == "0.9.0"
             assert "`r(python_version)'" == "`py'"
             assert strpos(shown, visible) > 0
             if "`table'" == "datasets" {
-                assert strpos(markup, `"{stata "stdata360 describe, agency(A) dataflow(F)":F}"') > 0
+                assert strpos(markup, `"{stata "stdata360 choose, agency(A) dataflow(F)":F}"') > 0
                 assert strpos(shown, "Agency A") > 0 & strpos(shown, "Agency B") > strpos(shown, "Agency A")
                 assert strpos(shown, "Second (2.0)") > 0 & strpos(shown, "Another (1.0)") > 0
                 local names agency dataflow version name

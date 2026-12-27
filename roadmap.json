@@ -90,6 +90,12 @@
           "title": "Step 4: list datasets and show a dataset's dimensions and codes (ClickUp 1gar0bkq2jm; listing every agency waits for py-xcore issue 60)",
           "status": "done",
           "plan": ".cg-docs/plans/2026-12-25-list-datasets-and-codes.md"
+        },
+        {
+          "id": "guided-choice-with-clicks-or-a-dialog",
+          "title": "Guided choice: go from a dataset to its data step by step, with clicks in the Results window or in a dialog box, and faster commands (ClickUp 1gar0bkq4bh)",
+          "status": "done",
+          "plan": ".cg-docs/plans/2026-12-26-guided-choice.md"
         }
       ]
     },

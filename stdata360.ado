@@ -1,4 +1,4 @@
-*! version 0.6.0  26dec2026
+*! version 0.7.0  26dec2026
 // stdata360: find and download World Bank Data360 data in Stata (pilot).
 //
 // Only the Python library py-xcore contacts Data360. This file owns the
@@ -16,7 +16,7 @@
 //   4. stdata360_check         the setup check and separate Python program
 //   5. stdata360_setup         the private Python (Mac)
 //   6. stdata360_guidance      the setup messages
-//   7. stdata360_get           get, datasets, describe and their shared checks
+//   7. stdata360_get           get, datasets, describe, choose and their shared checks
 //   8. small helpers           version numbers, where the private Python is
 //   9. stdata360_setup_script  the setup script, written to a file at run time
 
@@ -29,6 +29,12 @@ program define stdata360, rclass
     gettoken subcommand rest : 0, parse(" ,")
     if `"`macval(subcommand)'"' == "check" {
         stdata360_check `macval(rest)'
+    }
+    else if `"`macval(subcommand)'"' == "choose" {
+        stdata360_listing choose `macval(rest)'
+    }
+    else if `"`macval(subcommand)'"' == "dialog_fill" {
+        stdata360_listing dialog `macval(rest)'
     }
     else if `"`macval(subcommand)'"' == "get" {
         stdata360_get `macval(rest)'
@@ -43,7 +49,7 @@ program define stdata360, rclass
         stdata360_setup `macval(rest)'
     }
     else if `"`macval(subcommand)'"' == "" {
-        display as error "stdata360: type {stata stdata360 setup}, {stata stdata360 check}, {cmd:stdata360 datasets}, {cmd:stdata360 describe} or {cmd:stdata360 get}."
+        display as error "stdata360: type {stata stdata360 setup}, {stata stdata360 check}, {cmd:stdata360 choose}, {cmd:stdata360 datasets}, {cmd:stdata360 describe} or {cmd:stdata360 get}."
         exit 198
     }
     else {
@@ -65,7 +71,7 @@ program define stdata360_settings, rclass
     // *! line of stdata360.sthlp and in the description in stdata360.pkg.
     // A unit test checks all four. Change it whenever either this file or
     // stdata360_handoff.py changes: the setup check compares only the number.
-    return local version "0.6.0"
+    return local version "0.7.0"
     // Placeholder: installable Python release. The tested py-xcore for now:
     // release 0.9.0, installed from its release-tag zip. An install from the
     // zip records the zip's address; an install from git records the commit.
@@ -224,6 +230,7 @@ program define stdata360_result, rclass
     if "`mode'" == "get" local keys `keys' table_rows table_columns text_measures
     local listing = inlist("`mode'", "datasets", "describe")
     if `listing' local keys `keys' table_rows table_columns message_lines
+    if "`mode'" == "choose" local keys `keys' message_lines rows filters command
     local fields 0
     file read `fh' line
     while !r(eof) {
@@ -231,7 +238,7 @@ program define stdata360_result, rclass
         mata: st_local("value", substr(st_local("line"),strpos(st_local("line"),"=")+1,.))
         mata: st_local("valid", strofreal(strpos(st_local("line"),"=")>1 & regexm(st_local("field"),"^[a-z_]+[0-9]*$") & strlen(st_local("field"))<=20))
         if !`valid' exit 198
-        if !strpos(" `keys' ", " `field' ") & !("`mode'"!="check" & regexm("`field'", "^(name|type)_[1-9][0-9]*$")) exit 198
+        if !strpos(" `keys' ", " `field' ") & !((`listing' | "`mode'"=="get") & regexm("`field'", "^(name|type)_[1-9][0-9]*$")) exit 198
         if "`seen_`field''" != "" exit 198
         local seen_`field' 1
         local ++fields
@@ -247,7 +254,13 @@ program define stdata360_result, rclass
     if !`valid' exit 198
     if ("`x_status'"=="ok") != ("`x_failure'"=="") exit 198
     if "`mode'"=="check" & !inlist("`x_failure'", "", "pyxcore_missing", "pyxcore_untested") exit 198
-    if "`mode'"!="check" & "`x_status'"=="ok" {
+    if "`mode'"=="choose" & "`x_status'"=="ok" {
+        // There is no table. Even an empty command or count needs its key.
+        if `fields' != `: word count `keys'' exit 198
+        mata: st_local("valid", strofreal(regexm(st_local("x_message_lines"),"^[1-9][0-9]*$") & regexm(st_local("x_rows"),"^[0-9]*$")))
+        if !`valid' exit 198
+    }
+    else if "`mode'"!="check" & "`x_status'"=="ok" {
         if `listing' local lines message_lines
         foreach field in table_rows table_columns `lines' {
             mata: st_local("valid", strofreal(regexm(st_local("x_`field'"),"^[1-9][0-9]*$")))
@@ -307,7 +320,7 @@ program define stdata360_text
         mata: errprintf("%s\n", st_strscalar("`escaped'"))
     }
     else if "`style'" == "subcommand" {
-        mata: errprintf("stdata360: %s%s%s is not a subcommand. Type {stata stdata360 setup}, {stata stdata360 check}, {cmd:stdata360 datasets}, {cmd:stdata360 describe} or {cmd:stdata360 get}.\n", char(34), st_strscalar("`escaped'"), char(34))
+        mata: errprintf("stdata360: %s%s%s is not a subcommand. Type {stata stdata360 setup}, {stata stdata360 check}, {cmd:stdata360 choose}, {cmd:stdata360 datasets}, {cmd:stdata360 describe} or {cmd:stdata360 get}.\n", char(34), st_strscalar("`escaped'"), char(34))
     }
     else if "`style'" == "command" {
         mata: errprintf("           {cmd:%s}\n", st_strscalar("`escaped'"))
@@ -531,7 +544,7 @@ program define stdata360_setup, rclass
     }
 
     // Write the script to a temporary file.
-    tempfile script status
+    tempfile script status compilation
     capture stdata360_setup_script `"`script'"'
     if _rc {
         display as error "stdata360: setup could not write its script to a temporary file:"
@@ -545,12 +558,8 @@ program define stdata360_setup, rclass
     stdata360_text `report'
     display as text "The first time, this downloads about 100 to 200 MB and can take a few minutes."
     display as text "Stata waits until it is done."
-    shell /bin/sh "`script'" "`status'" "`home'" "`private_python'" "`pyxcore_archive'" "`pyxcore_version'" "`uv_installer'" "`pyxcore_constraints'"
+    capture stdata360_setup_run "`script'" "`status'" "`home'" "`private_python'" "`pyxcore_archive'" "`pyxcore_version'" "`uv_installer'" "`pyxcore_constraints'" prepare
 
-    // Read the status file: key=value lines.
-    foreach key in status step uv python_exec python_version pyxcore_version {
-        local s_`key'
-    }
     capture confirm file `"`status'"'
     if _rc {
         display as error "stdata360: setup did not finish: its script left no result."
@@ -558,28 +567,35 @@ program define stdata360_setup, rclass
         stdata360_text `report' error
         stdata360_fail setup_failed
     }
-    tempname fh
-    file open `fh' using `"`status'"', read text
-    file read `fh' line
-    while r(eof) == 0 {
-        local equals = strpos(`"`macval(line)'"', "=")
-        if `equals' > 1 {
-            local key = substr(`"`macval(line)'"', 1, `equals' - 1)
-            if inlist("`key'", "status", "step", "uv", "python_exec", ///
-                "python_version", "pyxcore_version") {
-                local s_`key' = substr(`"`macval(line)'"', `equals' + 1, .)
-            }
-        }
-        file read `fh' line
+    stdata360_setup_status `"`status'"'
+    foreach key in status step uv python_exec python_version pyxcore_version compiled {
+        local s_`key' `"`r(`key')'"'
     }
-    file close `fh'
+    if "`s_compiled'" == "pending" {
+        // The script checked that compiling can proceed. Show progress before
+        // Stata starts waiting again, and keep the result of the working setup.
+        display as text "Preparing files so stdata360 starts faster."
+        capture stdata360_setup_run "`script'" "`compilation'" "`home'" "`private_python'" "`pyxcore_archive'" "`pyxcore_version'" "`uv_installer'" "`pyxcore_constraints'" compile
+        local s_compiled failed
+        capture confirm file `"`compilation'"'
+        if !_rc {
+            stdata360_setup_status `"`compilation'"'
+            if inlist("`r(compiled)'", "made", "present") local s_compiled "`r(compiled)'"
+        }
+    }
 
     if inlist("`s_status'", "ready", "already") {
         if "`s_status'" == "ready" {
             display as text "stdata360 setup: the private Python is ready."
         }
-        else {
+        else if "`s_compiled'" == "made" {
+            display as text "stdata360 now starts faster."
+        }
+        else if "`s_compiled'" == "present" {
             display as text "stdata360 setup: already set up. Nothing was changed."
+        }
+        if "`s_compiled'" == "failed" {
+            display as text "stdata360 works as usual. Setup could not prepare the faster start. See the log below."
         }
         scalar `report' = `"  Python `s_python_version' at `s_python_exec'"'
         stdata360_text `report'
@@ -658,6 +674,39 @@ program define stdata360_setup, rclass
         stdata360_text `report' error
     }
     stdata360_fail setup_failed
+end
+
+// Run either phase through the same shell command.
+program define stdata360_setup_run
+    version 16
+    args script status home private_python pyxcore_archive pyxcore_version uv_installer pyxcore_constraints phase
+    tempname fh
+    file open `fh' using `"`status'.phase"', write text replace
+    file write `fh' "`phase'" _n
+    file close `fh'
+    shell /bin/sh "`script'" "`status'" "`home'" "`private_python'" "`pyxcore_archive'" "`pyxcore_version'" "`uv_installer'" "`pyxcore_constraints'"
+    capture erase `"`status'.phase"'
+end
+
+// Read the script result as key=value lines, including paths with spaces.
+program define stdata360_setup_status, rclass
+    version 16
+    args status
+    tempname fh
+    file open `fh' using `"`status'"', read text
+    file read `fh' line
+    while r(eof) == 0 {
+        local equals = strpos(`"`macval(line)'"', "=")
+        if `equals' > 1 {
+            local key = substr(`"`macval(line)'"', 1, `equals' - 1)
+            if inlist("`key'", "status", "step", "uv", "python_exec", ///
+                "python_version", "pyxcore_version", "compiled") {
+                return local `key' = substr(`"`macval(line)'"', `equals' + 1, .)
+            }
+        }
+        file read `fh' line
+    }
+    file close `fh'
 end
 
 * ---- 6. Setup messages -------------------------------------------------------
@@ -810,8 +859,8 @@ end
 program define stdata360_get, rclass
     version 16
     // Every syntax error gives code 198, as the help file says.
-    capture noisily syntax , agency(string) dataflow(string) [key(string) ///
-        filters(string) start(string) end(string) frame(string)]
+    capture noisily syntax , Agency(string) Dataflow(string) [Key(string) ///
+        Filters(string) STart(string) End(string) frame(string)]
     if _rc == 1 exit 1
     if _rc exit 198
 
@@ -906,10 +955,32 @@ program define stdata360_listing, rclass
     version 16
     gettoken mode 0 : 0, parse(" ,")
     local table `mode'
-    if "`mode'" == "datasets" {
+    if "`mode'" == "dialog" {
+        capture local size = `.stdata360_dlg.column_t.arrnels'
+        if _rc == 1 exit 1
+        if _rc {
+            display as error "Open the dialog with {cmd:db stdata360} first."
+            exit 198
+        }
+        capture noisily syntax , agency(string) [dataflow(string) filters(string) ///
+            start(string) end(string) column(string) keep(string) action(string) code(string)]
+        local rc = _rc
+        local mode choose
+        local view dialog
+        local options agency dataflow filters start end column keep add letter search view action code
+    }
+    else if "`mode'" == "datasets" {
         capture noisily syntax [, agency(string) frame(string)]
         local rc = _rc
         local options agency
+    }
+    else if "`mode'" == "choose" {
+        capture noisily syntax , Agency(string) Dataflow(string) [Filters(string) ///
+            STart(string) End(string) Column(string) Keep(string) add Letter(string) search(string)]
+        local rc = _rc
+        if "`add'" != "" local add 1
+        local view screen
+        local options agency dataflow filters start end column keep add letter search view action code
     }
     else {
         capture noisily syntax , agency(string) dataflow(string) [column(string) all frame(string)]
@@ -920,7 +991,7 @@ program define stdata360_listing, rclass
     if `rc' exit 198
 
     mata: st_local("wildcard", strofreal(st_local("agency")=="*"))
-    if `wildcard' local agency
+    if `wildcard' & "`mode'" != "choose" local agency
     if "`all'" != "" local all 1
     foreach option of local options {
         mata: st_local("`option'", strtrim(st_local("`option'"))=="" ? "" : st_local("`option'"))
@@ -929,16 +1000,41 @@ program define stdata360_listing, rclass
         stdata360_option `option' `value'
         local values `values' `value'
     }
-    if "`mode'" == "describe" {
+    if "`mode'" != "datasets" {
         foreach option in agency dataflow {
+            if "`view'" == "dialog" & "`option'" == "dataflow" continue
             local length : length local `option'
             if !`length' {
-                display as error "stdata360: describe needs `option'()."
+                display as error "stdata360: `mode' needs `option'()."
                 exit 198
             }
         }
         local length : length local column
-        if `length' local table codes
+        if "`mode'" == "choose" {
+            local letters : length local letter
+            local words : length local search
+            if !`length' & ("`add'" != "" | `letters' | `words') {
+                display as error "stdata360: add, letter() and search() need column()."
+                exit 198
+            }
+            if `letters' & `words' {
+                display as error "stdata360: use either letter() or search()."
+                exit 198
+            }
+            mata: st_local("valid", strofreal(regexm(strlower(st_local("letter")), "^([a-z]|other)?$")))
+            if !`valid' {
+                display as error "stdata360: letter() needs one letter from A to Z or other."
+                exit 198
+            }
+            // Compare whole names, without expanding any user text.
+            mata: st_local("chosen", " "+invtokens(tokens(subinstr(subinstr(st_local("filters"), ",", " "), "=", " = ")))+" ")
+            mata: st_local("found", strofreal(strpos(st_local("chosen")," "+st_local("column")+" = ")>0))
+            if "`add'" != "" & !`found' {
+                display as error "stdata360: add needs a column with a chosen code in filters()."
+                exit 198
+            }
+        }
+        else if `length' local table codes
         else if "`all'" != "" {
             display as error "stdata360: all needs column()."
             exit 198
@@ -959,8 +1055,22 @@ program define stdata360_listing, rclass
     local version "`r(version)'"
     local endpoint "`r(endpoint)'"
     stdata360_response `mode' "`request'" "`result'" "`message'" "`data'" "`log'" `fh' `report' `table'
-    foreach field in python_version pyxcore_version table_rows table_columns names types message_lines {
+    if "`mode'" == "choose" local detail rows filters command
+    foreach field in python_version pyxcore_version table_rows table_columns names types message_lines `detail' {
         mata: st_local("`field'", st_global("r(`field')"))
+    }
+
+    if "`view'" == "dialog" {
+        foreach key in agency dataflow start end rows filters command {
+            tempname expected
+            mata: st_strscalar("`expected'", st_local("`key'"))
+            local checks `checks' `expected'
+        }
+        capture stdata360_dialog_read "`message'" `message_lines' `checks'
+        if _rc == 1 exit 1
+        if _rc stdata360_program_failed "`log'"
+        nobreak return add
+        exit
     }
 
     // A cut-off message must not leave a frame or show part of a command.
@@ -987,14 +1097,132 @@ program define stdata360_listing, rclass
         forvalues i = 1/`message_lines' {
             mata: printf("%s\n", st_local("line`i'"))
         }
-        foreach field in version endpoint python_version pyxcore_version agency frame {
+        foreach field in version endpoint python_version pyxcore_version agency {
             return local `field' : copy local `field'
         }
+        if "`mode'" == "choose" {
+            foreach field in dataflow filters command {
+                return local `field' : copy local `field'
+            }
+            return scalar N = real("`rows'")
+            exit
+        }
+        return local frame : copy local frame
         if "`mode'" == "describe" {
             return local dataflow : copy local dataflow
             return local column : copy local column
         }
         return scalar N = `table_rows'
+    }
+end
+
+// The controls see only safe values. Names travel as text, never as commands.
+program define stdata360_dialog_read, rclass
+    version 16
+    args path count expected_agency expected_dataflow expected_start expected_end expected_rows expected_filters expected_command
+    tempname fh raw
+    file open `fh' using "`path'", read text
+    local keys agency dataflow filters keep column start end rows command allowed notice
+    local low 1
+    local high 0
+    local bytes 0
+    local n_dataset 0
+    local n_column 0
+    local n_code 0
+    forvalues i = 1/`count' {
+        file read `fh' line
+        if r(eof) exit 198
+        mata: st_local("valid", strofreal(!ustrinvalidcnt(st_local("line"))))
+        if !`valid' exit 198
+        local bytes = `bytes' + `: length local line' + 1
+        if `i' == `count' {
+            mata: st_local("valid", strofreal(st_local("line")=="end"+char(9)+strtrim(strofreal(`high'*65536+`low',"%12.0f"))))
+            if !`valid' exit 198
+            continue
+        }
+        // Adler-32 counts every byte, including tabs and line endings.
+        mata: st_local("high", strofreal(mod(`high'+sum(`low':+runningsum(ascii(st_local("line")+char(10)))),65521)))
+        mata: st_local("low", strofreal(mod(`low'+sum(ascii(st_local("line")+char(10))),65521)))
+        local key : word `i' of `keys'
+        if "`key'" != "" {
+            mata: st_local("valid", strofreal(strpos(st_local("line"),"`key'"+char(9))==1))
+            if !`valid' exit 198
+            mata: st_local("d_`key'", substr(st_local("line"),strlen("`key'")+2,.))
+            continue
+        }
+        foreach part in kind status value {
+            mata: st_local("tab", strofreal(strpos(st_local("line"),char(9))))
+            if !`tab' exit 198
+            mata: st_local("`part'", substr(st_local("line"),1,`tab'-1))
+            mata: st_local("line", substr(st_local("line"),`tab'+1,.))
+        }
+        mata: st_local("valid", strofreal(any(st_local("kind"):==("dataset","column","code")) & st_local("value")!=""))
+        if !`valid' exit 198
+        if "`kind'" == "column" {
+            mata: st_local("valid", strofreal(any(st_local("status"):==("open","kept","only","chosen","fixed"))))
+            if `n_code' exit 198
+        }
+        else {
+            mata: st_local("valid", strofreal(any(st_local("status"):==("0","1"))))
+        }
+        if !`valid' exit 198
+        // The visible label still shows the reason. Never send this ID back.
+        if inlist("`status'", "fixed", "0") local value ?
+        else {
+            mata: st_local("valid", strofreal(regexm(st_local("value"),"^[A-Za-z0-9_.-]+$") & strlen(st_local("value"))<=5000))
+            if !`valid' exit 198
+        }
+        local ++n_`kind'
+        local j = `n_`kind''
+        local `kind'_v`j' : copy local value
+        mata: st_local("line", subinstr(subinstr(subinstr(subinstr(st_local("line"),"%09",char(9)),"%0A",char(10)),"%0D",char(13)),"%25","%"))
+        if !inrange(`: length local line',1,2000) exit 198
+        local `kind'_t`j' : copy local line
+    }
+    file read `fh' extra
+    if !r(eof) exit 198
+    file close `fh'
+    if strlen(fileread("`path'")) != `bytes' exit 198
+    if `count' <= `: word count `keys'' exit 198
+    foreach key in rows filters command agency dataflow start end {
+        mata: st_local("valid", strofreal(st_local("d_`key'")==st_strscalar("`expected_`key''")))
+        if !`valid' exit 198
+    }
+    foreach key in agency dataflow column start end {
+        mata: st_local("valid", strofreal(regexm(st_local("d_`key'"),"^[A-Za-z0-9_.-]*$")))
+        if !`valid' exit 198
+    }
+    mata: st_local("valid", strofreal(regexm(st_local("d_filters"),"^[A-Za-z0-9_.= -]*$") & regexm(st_local("d_keep"),"^[A-Za-z0-9_. -]*$") & regexm(st_local("d_allowed"),"^[01]$")))
+    if !`valid' exit 198
+    mata: st_local("valid", strofreal(st_local("d_command")=="" | regexm(st_local("d_command"),"^stdata360 get, agency[(][A-Za-z0-9_.-]+[)] dataflow[(][A-Za-z0-9_.-]+[)] [A-Za-z0-9_.=*() -]+$")))
+    if !`valid' exit 198
+    if "`d_dataflow'" == "" {
+        if !`n_dataset' | `n_column' | `n_code' exit 198
+        local lists dataset column code
+    }
+    else {
+        if `n_dataset' exit 198
+        local lists column code
+    }
+
+    // Break can interrupt the request and all checks, but never half a list.
+    nobreak {
+        foreach kind of local lists {
+            .stdata360_dlg.`kind'_t.Arrdropall
+            .stdata360_dlg.`kind'_v.Arrdropall
+            // Stata can select the first row before the user clicks.
+            .stdata360_dlg.`kind'_t[1] = "Choose a `kind'"
+            .stdata360_dlg.`kind'_v[1] = "!"
+            forvalues j = 1/`n_`kind'' {
+                local pos = `j' + 1
+                mata: st_strscalar("`raw'", st_local("`kind'_t`j'"))
+                .stdata360_dlg.`kind'_t[`pos'] = (scalar(`raw'))
+                .stdata360_dlg.`kind'_v[`pos'] = "``kind'_v`j''"
+            }
+        }
+        foreach key of local keys {
+            return local `key' : copy local d_`key'
+        }
     }
 end
 
@@ -1103,6 +1331,7 @@ program define stdata360_response, rclass
     version 16
     args mode request result message data log fh report table
     local detail = cond("`mode'"=="get", "text_measures", "message_lines")
+    if "`mode'" == "choose" local detail message_lines rows filters command
     stdata360_run `mode' "`request'" "`result'" "`message'" "`data'" "`log'"
     local python_exec `"`r(python_exec)'"'
     local started = r(started)
@@ -1259,6 +1488,8 @@ program define stdata360_setup_script
     file write `fh' `"# Usage:"' _n
     file write `fh' `"#   /bin/sh stdata360_setup.sh <status file> <home> <python version>"' _n
     file write `fh' `"#       <py-xcore address> <py-xcore version> <uv installer address> <constraints address>"' _n
+    file write `fh' `"#       [prepare|compile]"' _n
+    file write `fh' `"# Stata prepares first, then asks for compilation after showing progress."' _n
     file write `fh' `"#"' _n
     file write `fh' `"# The only result is the status file: key=value lines, written under a"' _n
     file write `fh' `"# temporary name and renamed at the end. The script always exits 0, because"' _n
@@ -1279,6 +1510,11 @@ program define stdata360_setup_script
     file write `fh' `"pyxcore_version=\${5:-}"' _n
     file write `fh' `"installer_url=\${6:-}"' _n
     file write `fh' `"constraints=\${7:-}"' _n
+    file write `fh' `"phase=\${8:-all}"' _n
+    file write `fh' `"if [ "\$#" -eq 7 ] && [ -n "\$status_file" ] && [ -f "\$status_file.phase" ]; then"' _n
+    file write `fh' `"    IFS= read -r phase < "\$status_file.phase" || phase="""' _n
+    file write `fh' `"    if [ "\$phase" = all ]; then phase=""; fi"' _n
+    file write `fh' `"fi"' _n
     file write `fh' `""' _n
     file write `fh' `"# Stata opened from the Dock does not get Terminal's PATH, so the places where"' _n
     file write `fh' `"# uv usually lives are listed here. For tests only: STDATA360_SETUP_PATH, when"' _n
@@ -1298,13 +1534,21 @@ program define stdata360_setup_script
     file write `fh' `"python_exec="""' _n
     file write `fh' `"found_python="""' _n
     file write `fh' `"found_pyxcore="""' _n
+    file write `fh' `"compiled="""' _n
+    file write `fh' `"ready_tmp="""' _n
+    file write `fh' `"ready_status="""' _n
     file write `fh' `""' _n
-    file write `fh' `"# finish <status> [<step>]: write the status file and stop. Always exit 0."' _n
-    file write `fh' `"finish() {"' _n
+    file write `fh' `"cleanup() {"' _n
     file write `fh' `"    if [ "\$locked" = 1 ]; then"' _n
+    file write `fh' `"        if [ -n "\$ready_tmp" ]; then rm -f -- "\$ready_tmp"; fi"' _n
+    file write `fh' `"        if [ -d "\$home/setup.lock/compiled" ]; then rm -rf -- "\$home/setup.lock/compiled"; fi"' _n
     file write `fh' `"        remove_cache"' _n
     file write `fh' `"        rmdir -- "\$home/setup.lock" 2>/dev/null"' _n
     file write `fh' `"    fi"' _n
+    file write `fh' `"}"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# Keep a complete result even if the disk fills during compilation."' _n
+    file write `fh' `"write_status() {"' _n
     file write `fh' `"    {"' _n
     file write `fh' `"        printf 'status=%s\n' "\$1""' _n
     file write `fh' `"        printf 'step=%s\n' "\${2:-}""' _n
@@ -1312,10 +1556,31 @@ program define stdata360_setup_script
     file write `fh' `"        printf 'python_exec=%s\n' "\$python_exec""' _n
     file write `fh' `"        printf 'python_version=%s\n' "\$found_python""' _n
     file write `fh' `"        printf 'pyxcore_version=%s\n' "\$found_pyxcore""' _n
+    file write `fh' `"        printf 'compiled=%s\n' "\$compiled""' _n
     file write `fh' `"        printf 'log=%s\n' "\$log""' _n
     file write `fh' `"        printf 'home=%s\n' "\$home""' _n
-    file write `fh' `"    } > "\$status_file.tmp" 2>/dev/null"' _n
-    file write `fh' `"    mv -f -- "\$status_file.tmp" "\$status_file" 2>/dev/null"' _n
+    file write `fh' `"    } > "\$status_file.tmp" 2>/dev/null &&"' _n
+    file write `fh' `"    mv -f -- "\$status_file.tmp" "\$status_file" 2>/dev/null || {"' _n
+    file write `fh' `"        rm -f -- "\$status_file.tmp" 2>/dev/null"' _n
+    file write `fh' `"        return 1"' _n
+    file write `fh' `"    }"' _n
+    file write `fh' `"}"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# finish <status> [<step>]: write the status file and stop. Always exit 0."' _n
+    file write `fh' `"finish() {"' _n
+    file write `fh' `"    cleanup"' _n
+    file write `fh' `"    write_status "\$@""' _n
+    file write `fh' `"    exit 0"' _n
+    file write `fh' `"}"' _n
+    file write `fh' `""' _n
+    file write `fh' `"interrupted() {"' _n
+    file write `fh' `"    trap '' HUP INT TERM"' _n
+    file write `fh' `"    echo "Setup interrupted.""' _n
+    file write `fh' `"    if [ -n "\$ready_status" ] && [ -f "\$ready" ]; then"' _n
+    file write `fh' `"        compiled=failed"' _n
+    file write `fh' `"        finish "\$ready_status""' _n
+    file write `fh' `"    fi"' _n
+    file write `fh' `"    cleanup"' _n
     file write `fh' `"    exit 0"' _n
     file write `fh' `"}"' _n
     file write `fh' `""' _n
@@ -1337,7 +1602,9 @@ program define stdata360_setup_script
     file write `fh' `"# major.minor as asked for, same chip type as this computer runs Stata with,"' _n
     file write `fh' `"# same py-xcore version and same address."' _n
     file write `fh' `"describe() {"' _n
-    file write `fh' `"    "\$1" -I -B -c 'import importlib.metadata as m, json, platform, py_xcore; d = m.distribution("py-xcore"); r = json.loads(d.read_text("direct_url.json") or "{}"); print(platform.python_version(), platform.machine(), d.version, r.get("url", "") if "archive_info" in r else "")'"' _n
+    file write `fh' `"    exec_path=\$1"' _n
+    file write `fh' `"    shift"' _n
+    file write `fh' `"    "\$exec_path" -I -B "\$@" -c 'import importlib.metadata as m, json, platform, py_xcore; d = m.distribution("py-xcore"); r = json.loads(d.read_text("direct_url.json") or "{}"); print(platform.python_version(), platform.machine(), d.version, r.get("url", "") if "archive_info" in r else "")'"' _n
     file write `fh' `"}"' _n
     file write `fh' `""' _n
     file write `fh' `"matches() {"' _n
@@ -1345,9 +1612,172 @@ program define stdata360_setup_script
     file write `fh' `"    [ -n "\$1" ] && [ "\$found_minor" = "\$python_version" ] && [ "\${1#* }" = "\$expected" ]"' _n
     file write `fh' `"}"' _n
     file write `fh' `""' _n
+    file write `fh' `"# Keep the old ready file in place until the replacement is complete."' _n
+    file write `fh' `"write_ready() {"' _n
+    file write `fh' `"    ready_tmp=\$(mktemp "\$env/.stdata360-ready.XXXXXX") || return 1"' _n
+    file write `fh' `"    {"' _n
+    file write `fh' `"        printf 'pyxcore_version=%s\npyxcore_url=%s\npyxcore_constraints=%s\n' "\$pyxcore_version" "\$pyxcore_url" "\$constraints" &&"' _n
+    file write `fh' `"        if [ "\$#" -gt 0 ]; then printf '%s\n' "\$1"; fi"' _n
+    file write `fh' `"    } > "\$ready_tmp" && chmod 644 "\$ready_tmp" && mv -f -- "\$ready_tmp" "\$ready" || return 1"' _n
+    file write `fh' `"    ready_tmp="""' _n
+    file write `fh' `"}"' _n
+    file write `fh' `""' _n
+    file write `fh' `"compile_python() {"' _n
+    file write `fh' `"    "\$python_exec" -I -B -X utf8 - "\$home" "\$env" "\$1" <<'PYTHON'"' _n
+    file write `fh' `"import compileall"' _n
+    file write `fh' `"from importlib.machinery import SourceFileLoader, SourcelessFileLoader"' _n
+    file write `fh' `"from importlib.util import MAGIC_NUMBER, cache_from_source, find_spec, source_hash"' _n
+    file write `fh' `"import os"' _n
+    file write `fh' `"from pathlib import Path"' _n
+    file write `fh' `"from py_compile import PycInvalidationMode"' _n
+    file write `fh' `"import shutil"' _n
+    file write `fh' `"import sys"' _n
+    file write `fh' `"import sysconfig"' _n
+    file write `fh' `""' _n
+    file write `fh' `"home, env = (Path(p).resolve() for p in sys.argv[1:3])"' _n
+    file write `fh' `"action = sys.argv[3]"' _n
+    file write `fh' `""' _n
+    file write `fh' `""' _n
+    file write `fh' `"def within(path, folder):"' _n
+    file write `fh' `"    # APFS can give the same folder several spellings."' _n
+    file write `fh' `"    return any(parent.exists() and parent.samefile(folder)"' _n
+    file write `fh' `"               for parent in path.resolve().parents)"' _n
+    file write `fh' `""' _n
+    file write `fh' `""' _n
+    file write `fh' `"def check_cache(source, cache):"' _n
+    file write `fh' `"    with open(cache, "rb") as file:"' _n
+    file write `fh' `"        expected = MAGIC_NUMBER + b"\x03\x00\x00\x00" + source_hash(source.read_bytes())"' _n
+    file write `fh' `"        if file.read(16) != expected:"' _n
+    file write `fh' `"            raise ImportError(f"Invalid checked-hash file: {cache}.")"' _n
+    file write `fh' `"    SourcelessFileLoader(source.stem, str(cache)).get_code(source.stem)"' _n
+    file write `fh' `""' _n
+    file write `fh' `""' _n
+    file write `fh' `"if action == "present":"' _n
+    file write `fh' `"    spec = find_spec("py_xcore")"' _n
+    file write `fh' `"    if not spec or not isinstance(spec.loader, SourceFileLoader):"' _n
+    file write `fh' `"        sys.exit(1)"' _n
+    file write `fh' `"    source = Path(spec.origin)"' _n
+    file write `fh' `"    try:"' _n
+    file write `fh' `"        check_cache(source, cache_from_source(source))"' _n
+    file write `fh' `"    except (OSError, ImportError, EOFError, ValueError, TypeError):"' _n
+    file write `fh' `"        sys.exit(1)"' _n
+    file write `fh' `"    sys.exit(0)"' _n
+    file write `fh' `""' _n
+    file write `fh' `"paths = sysconfig.get_paths()"' _n
+    file write `fh' `"folders = {Path(paths[k]).resolve(strict=True) for k in"' _n
+    file write `fh' `"           ("stdlib", "platstdlib", "purelib", "platlib")}"' _n
+    file write `fh' `"for folder in sorted(folders | {env}):"' _n
+    file write `fh' `"    if not within(folder, home):"' _n
+    file write `fh' `"        sys.exit(f"No files compiled: {folder} is outside {home}.")"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# Keep about 60 MB free beyond the measured 70 MB of compiled files."' _n
+    file write `fh' `"minimum = 128_000_000"' _n
+    file write `fh' `"if shutil.disk_usage(home).free < minimum:"' _n
+    file write `fh' `"    sys.exit(f"No files compiled: at least 128 MB of free space is needed in {home}.")"' _n
+    file write `fh' `""' _n
+    file write `fh' `"roots = []"' _n
+    file write `fh' `"for folder in sorted(folders, key=lambda path: (len(path.parts), path)):"' _n
+    file write `fh' `"    if not any(folder.samefile(root) or within(folder, root) for root in roots):"' _n
+    file write `fh' `"        roots.append(folder)"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# A linked cache folder can send writes outside home even with safe roots."' _n
+    file write `fh' `"files = []"' _n
+    file write `fh' `"for root in roots:"' _n
+    file write `fh' `"    for folder, dirs, names in os.walk(root):"' _n
+    file write `fh' `"        if "__pycache__" in dirs:"' _n
+    file write `fh' `"            dirs.remove("__pycache__")"' _n
+    file write `fh' `"        if not within(Path(folder) / "__pycache__", home):"' _n
+    file write `fh' `"            sys.exit(f"No files compiled: the cache beside {folder} is outside {home}.")"' _n
+    file write `fh' `"        for name in sorted(names):"' _n
+    file write `fh' `"            source = Path(folder) / name"' _n
+    file write `fh' `"            if (source.suffix == ".py" and source.is_file() and"' _n
+    file write `fh' `"                    (not source.is_symlink() or within(source, home))):"' _n
+    file write `fh' `"                files.append(source)"' _n
+    file write `fh' `""' _n
+    file write `fh' `"if action == "plan":"' _n
+    file write `fh' `"    sys.exit(0)"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# Compile on the same volume under the lock. If writing fails, setup can"' _n
+    file write `fh' `"# remove the whole staging folder without touching earlier compiled files."' _n
+    file write `fh' `"stage = home / "setup.lock" / "compiled""' _n
+    file write `fh' `"stage.mkdir()"' _n
+    file write `fh' `"sys.pycache_prefix = str(stage)"' _n
+    file write `fh' `"import pandas.io.stata"' _n
+    file write `fh' `"import py_xcore"' _n
+    file write `fh' `"import pysdmx.model"' _n
+    file write `fh' `""' _n
+    file write `fh' `"sources = set()"' _n
+    file write `fh' `"for module in tuple(sys.modules.values()):"' _n
+    file write `fh' `"    spec = getattr(module, "__spec__", None)"' _n
+    file write `fh' `"    if spec and isinstance(spec.loader, SourceFileLoader):"' _n
+    file write `fh' `"        source = Path(spec.origin)"' _n
+    file write `fh' `"        if not within(source, home):"' _n
+    file write `fh' `"            sys.exit(f"No files compiled: {source} is outside {home}.")"' _n
+    file write `fh' `"        sources.add(source.parent.resolve() / source.name)"' _n
+    file write `fh' `""' _n
+    file write `fh' `"staged = {}"' _n
+    file write `fh' `"for source in files:"' _n
+    file write `fh' `"    if compileall.compile_file(source, quiet=1, force=True,"' _n
+    file write `fh' `"                               invalidation_mode=PycInvalidationMode.CHECKED_HASH):"' _n
+    file write `fh' `"        staged[source] = Path(cache_from_source(source))"' _n
+    file write `fh' `"    else:"' _n
+    file write `fh' `"        # compileall reports both syntax and write errors as false. Broken"' _n
+    file write `fh' `"        # unused examples are fine; an actual write error stops the step."' _n
+    file write `fh' `"        try:"' _n
+    file write `fh' `"            compile(source.read_bytes(), str(source), "exec")"' _n
+    file write `fh' `"        except SyntaxError:"' _n
+    file write `fh' `"            continue"' _n
+    file write `fh' `"        sys.exit(f"Could not write a compiled file for {source}.")"' _n
+    file write `fh' `""' _n
+    file write `fh' `"for source in sorted(sources):"' _n
+    file write `fh' `"    check_cache(source, cache_from_source(source))"' _n
+    file write `fh' `""' _n
+    file write `fh' `"sys.pycache_prefix = None"' _n
+    file write `fh' `"destinations = {cache: Path(cache_from_source(source)) for source, cache in staged.items()}"' _n
+    file write `fh' `"for target in destinations.values():"' _n
+    file write `fh' `"    if target.is_symlink() or (target.exists() and not target.is_file()):"' _n
+    file write `fh' `"        sys.exit(f"Could not replace {target}.")"' _n
+    file write `fh' `""' _n
+    file write `fh' `"published = []"' _n
+    file write `fh' `"try:"' _n
+    file write `fh' `"    for cache, target in destinations.items():"' _n
+    file write `fh' `"        target.parent.mkdir(exist_ok=True)"' _n
+    file write `fh' `"        cache.replace(target)"' _n
+    file write `fh' `"        published.append(target)"' _n
+    file write `fh' `"except OSError:"' _n
+    file write `fh' `"    # These are optional files written by this run. Free their space too."' _n
+    file write `fh' `"    for target in published:"' _n
+    file write `fh' `"        try:"' _n
+    file write `fh' `"            target.unlink()"' _n
+    file write `fh' `"        except OSError as error:"' _n
+    file write `fh' `"            print(error, file=sys.stderr)"' _n
+    file write `fh' `"    raise"' _n
+    file write `fh' `""' _n
+    file write `fh' `"print(f"Checked compiled files for {len(sources)} imported modules.")"' _n
+    file write `fh' `"PYTHON"' _n
+    file write `fh' `"}"' _n
+    file write `fh' `""' _n
+    file write `fh' `"compile_ready() {"' _n
+    file write `fh' `"    compiled=failed"' _n
+    file write `fh' `"    if [ "\$(sed -n '4p' "\$ready")" = "compiled=checked-hash" ] && compile_python present; then"' _n
+    file write `fh' `"        compiled=present"' _n
+    file write `fh' `"    elif [ "\$phase" = prepare ]; then"' _n
+    file write `fh' `"        if compile_python plan; then compiled=pending; fi"' _n
+    file write `fh' `"    elif write_status "\$ready_status" && compile_python run &&"' _n
+    file write `fh' `"         write_ready 'compiled=checked-hash'; then"' _n
+    file write `fh' `"        compiled=made"' _n
+    file write `fh' `"    fi"' _n
+    file write `fh' `"    if [ "\$compiled" = failed ]; then"' _n
+    file write `fh' `"        echo "Compiling did not finish. Python is ready; see this log for the reason.""' _n
+    file write `fh' `"    fi"' _n
+    file write `fh' `"}"' _n
+    file write `fh' `""' _n
     file write `fh' `"# ---- Arguments, folder and log ----"' _n
     file write `fh' `"if [ -z "\$status_file" ]; then exit 0; fi"' _n
-    file write `fh' `"if [ "\$#" -ne 7 ]; then finish failed arguments; fi"' _n
+    file write `fh' `"case "\$#:\$phase" in"' _n
+    file write `fh' `"    7:all|7:prepare|7:compile|8:prepare|8:compile) ;;"' _n
+    file write `fh' `"    *) finish failed arguments ;;"' _n
+    file write `fh' `"esac"' _n
     file write `fh' `"for value in "\$home" "\$python_version" "\$pyxcore_url" "\$pyxcore_version" "\$installer_url" "\$constraints"; do"' _n
     file write `fh' `"    if [ -z "\$value" ]; then finish failed arguments; fi"' _n
     file write `fh' `"done"' _n
@@ -1371,6 +1801,7 @@ program define stdata360_setup_script
     file write `fh' `"    finish failed busy"' _n
     file write `fh' `"fi"' _n
     file write `fh' `"locked=1"' _n
+    file write `fh' `"trap interrupted HUP INT TERM"' _n
     file write `fh' `""' _n
     file write `fh' `"# ---- System ----"' _n
     file write `fh' `"if [ "\$(uname -s)" != "Darwin" ]; then finish unsupported_system system; fi"' _n
@@ -1397,6 +1828,28 @@ program define stdata360_setup_script
     file write `fh' `"    echo "\$env exists and is not a folder. Nothing was deleted.""' _n
     file write `fh' `"    finish failed not_ours"' _n
     file write `fh' `"fi"' _n
+    file write `fh' `""' _n
+    file write `fh' `"# ---- Already set up? ----"' _n
+    file write `fh' `"# Do this before looking for uv: upgrading a working Python needs no downloads."' _n
+    file write `fh' `"expected="\$machine \$pyxcore_version \$pyxcore_url""' _n
+    file write `fh' `"if [ -f "\$ready" ] && [ -x "\$env/bin/python" ]; then"' _n
+    file write `fh' `"    # A cut-off compiled file must not force a rebuild of working sources."' _n
+    file write `fh' `"    found=\$(describe "\$env/bin/python") ||"' _n
+    file write `fh' `"        found=\$(describe "\$env/bin/python" -X "pycache_prefix=\$home/setup.lock/source-only") || found="""' _n
+    file write `fh' `"    if matches "\$found" && grep -Fxq "pyxcore_constraints=\$constraints" "\$ready"; then"' _n
+    file write `fh' `"        python_exec=\$env/bin/python"' _n
+    file write `fh' `"        found_python=\${found%% *}"' _n
+    file write `fh' `"        found_pyxcore=\$pyxcore_version"' _n
+    file write `fh' `"        ready_status=already"' _n
+    file write `fh' `"        echo "Already set up: \$found""' _n
+    file write `fh' `"        compile_ready"' _n
+    file write `fh' `"        finish already"' _n
+    file write `fh' `"    fi"' _n
+    file write `fh' `"    echo "The private Python differs from the one needed (found: \$found). Rebuilding.""' _n
+    file write `fh' `"fi"' _n
+    file write `fh' `"# The second pass may race with another setup. Never rebuild here."' _n
+    file write `fh' `"if [ "\$phase" = compile ]; then finish failed verify; fi"' _n
+    file write `fh' `""' _n
     file write `fh' `"mkdir -p -- "\$home/cache" && : > "\$home/cache/stdata360-cache" || finish failed cache"' _n
     file write `fh' `"# Every uv call keeps its downloads in setup's cache, its Pythons in setup's"' _n
     file write `fh' `"# folder, and copies files instead of linking them into the cache, which setup"' _n
@@ -1428,20 +1881,6 @@ program define stdata360_setup_script
     file write `fh' `"echo "uv: \$uv""' _n
     file write `fh' `""\$uv" --version"' _n
     file write `fh' `""' _n
-    file write `fh' `"# ---- Already set up? ----"' _n
-    file write `fh' `"expected="\$machine \$pyxcore_version \$pyxcore_url""' _n
-    file write `fh' `"if [ -f "\$ready" ] && [ -x "\$env/bin/python" ]; then"' _n
-    file write `fh' `"    found=\$(describe "\$env/bin/python") || found="""' _n
-    file write `fh' `"    if matches "\$found" && grep -Fxq "pyxcore_constraints=\$constraints" "\$ready"; then"' _n
-    file write `fh' `"        python_exec=\$env/bin/python"' _n
-    file write `fh' `"        found_python=\${found%% *}"' _n
-    file write `fh' `"        found_pyxcore=\$pyxcore_version"' _n
-    file write `fh' `"        echo "Already set up: \$found""' _n
-    file write `fh' `"        finish already"' _n
-    file write `fh' `"    fi"' _n
-    file write `fh' `"    echo "The private Python differs from the one needed (found: \$found). Rebuilding.""' _n
-    file write `fh' `"fi"' _n
-    file write `fh' `""' _n
     file write `fh' `"# ---- Build ----"' _n
     file write `fh' `"# No trailing slash: if the folder is a link, only the link is removed."' _n
     file write `fh' `"rm -rf -- "\$env" || finish failed python"' _n
@@ -1462,8 +1901,10 @@ program define stdata360_setup_script
     file write `fh' `"python_exec=\$env/bin/python"' _n
     file write `fh' `"found_python=\${found%% *}"' _n
     file write `fh' `"found_pyxcore=\$pyxcore_version"' _n
-    file write `fh' `"# Last step: the ready file marks a complete private Python."' _n
-    file write `fh' `"printf 'pyxcore_version=%s\npyxcore_url=%s\npyxcore_constraints=%s\n' "\$pyxcore_version" "\$pyxcore_url" "\$constraints" > "\$ready" || finish failed ready"' _n
+    file write `fh' `"# Publish a usable Python first so an interruption only leaves compiling to do."' _n
+    file write `fh' `"ready_status=ready"' _n
+    file write `fh' `"write_ready || finish failed ready"' _n
+    file write `fh' `"compile_ready"' _n
     file write `fh' `"finish ready"' _n
     // END stdata360_setup.sh
     file close `fh'

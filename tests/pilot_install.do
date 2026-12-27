@@ -67,7 +67,7 @@ assert strpos(`"`c(pwd)'/"', `"`pilot_repository'/"') != 1
 assert `"`c(pwd)'"' == `"`pilot_work'"'
 assert `"`c(pwd)'"' != `"`pilot_source'"'
 assert `"`c(sysdir_plus)'"' == `"`pilot_plus'/"'
-foreach file in stdata360.ado stdata360.sthlp stdata360_handoff.py {
+foreach file in stdata360.ado stdata360.sthlp stdata360_handoff.py stdata360.dlg {
     capture confirm file `"`c(pwd)'/`file'"'
     assert _rc == 601
     capture findfile `file'
@@ -78,15 +78,15 @@ assert _rc == 111
 local installed_before : dir `"`pilot_plus'"' files "*"
 assert `"`installed_before'"' == ""
 
-// ---- 2. Clean install: all three files resolve inside the install folder ----
+// ---- 2. Clean install: all four files resolve inside the install folder ----
 net install stdata360, from(`"`pilot_source'"')
 pilot_assert_installed, plus(`"`pilot_plus'"')
-// Exactly the three package files, and no setup script: net install does not
+// Exactly the four package files, and no setup script: net install does not
 // copy .sh files, so the command writes the script itself (plan F8, R14).
-// (pilot_assert_installed above found those three where they belong.)
+// (pilot_assert_installed above found those four where they belong.)
 local installed_s : dir `"`pilot_plus'/s"' files "stdata360*"
 local installed_py : dir `"`pilot_plus'/py"' files "stdata360*"
-assert `: word count `installed_s'' == 2
+assert `: word count `installed_s'' == 3
 assert `: word count `installed_py'' == 1
 local installed_sh : dir `"`pilot_plus'"' files "*.sh"
 assert `"`installed_sh'"' == ""
@@ -95,19 +95,21 @@ assert `"`installed_sh'"' == ""
 capture findfile stdata360_setup.sh
 assert _rc == 601
 
+local installed_dlg `"`pilot_plus'/s/stdata360.dlg"'
 local installed_ado `"`pilot_plus'/s/stdata360.ado"'
 local installed_sthlp `"`pilot_plus'/s/stdata360.sthlp"'
 local installed_py `"`pilot_plus'/py/stdata360_handoff.py"'
-foreach kind in ado sthlp py {
+foreach kind in ado sthlp py dlg {
     quietly checksum `"`installed_`kind''"'
     local first_`kind' = r(checksum)
 }
 if "`pilot_source_is_folder'" == "1" {
     // The installed files are exact copies of the source files.
+    local source_dlg stdata360.dlg
     local source_ado stdata360.ado
     local source_sthlp stdata360.sthlp
     local source_py stdata360_handoff.py
-    foreach kind in ado sthlp py {
+    foreach kind in ado sthlp py dlg {
         quietly checksum `"`pilot_source'/`source_`kind''"'
         assert r(checksum) == `first_`kind''
     }
@@ -185,7 +187,7 @@ foreach phrase in "not a release" "test service" "StataNow 19.5 MP" ///
     "Python 3.13.14" "uv 0.12.0" "0c43e68" "Setting up Python" ///
     "~/.local/share/stdata360" "270 MB" "already set up" "setup.log" ///
     "If setup is not available or fails" "source_unknown" "source_differs" ///
-    "r(pyxcore_url)" "delete the folder" "Updating from 0.4.0" "pilot version 0.6.0" ///
+    "r(pyxcore_url)" "delete the folder" "Updating from 0.4.0" "pilot version 0.7.0" ///
     "data360_1" "r(frame)" "r(filters)" "r(end)" "r(text_measures)" "destring" ///
     "Not verified" "Stata 16, 17, 18" "other than MP" "Windows and Linux" ///
     "Python 3.11, 3.12 and 3.14" "Anaconda" "production service" "Break" ///
@@ -213,7 +215,7 @@ pilot_assert_message `"`help_wide'"' "py-xcore `settings_pyxcore'"
 // ---- 3. A second install of the identical source returns 0, changes nothing ----
 capture noisily net install stdata360, from(`"`pilot_source'"')
 assert _rc == 0
-foreach kind in ado sthlp py {
+foreach kind in ado sthlp py dlg {
     quietly checksum `"`installed_`kind''"'
     assert r(checksum) == `first_`kind''
 }
@@ -222,7 +224,7 @@ foreach kind in ado sthlp py {
 if `"`pilot_changed_source'"' != "" {
     capture noisily net install stdata360, from(`"`pilot_changed_source'"')
     assert _rc == 602
-    foreach kind in ado sthlp py {
+    foreach kind in ado sthlp py dlg {
         quietly checksum `"`installed_`kind''"'
         assert r(checksum) == `first_`kind''
     }
@@ -232,12 +234,12 @@ if `"`pilot_changed_source'"' != "" {
     assert _rc == 198
 }
 
-// ---- 5. Uninstall removes the command, the help file and the handoff ----
+// ---- 5. Uninstall removes the command, help file, dialog and handoff ----
 ado uninstall stdata360
 discard
 capture which stdata360
 assert _rc == 111
-foreach file in stdata360.ado stdata360.sthlp stdata360_handoff.py {
+foreach file in stdata360.ado stdata360.sthlp stdata360_handoff.py stdata360.dlg {
     capture findfile `file'
     assert _rc == 601
 }

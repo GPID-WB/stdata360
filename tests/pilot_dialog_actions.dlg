@@ -1,0 +1,261 @@
+PROGRAM POSTINIT_PROGRAM
+BEGIN
+    call main.agency.setvalue "A"
+    call program reset_agency
+    call program pick
+    put "pilot_record noflow"
+    stata hidden immediate
+    clear
+    call program add_code
+    put "pilot_record noadd"
+    stata hidden immediate
+    clear
+    call program keep_all
+    put "pilot_record nokeep"
+    stata hidden immediate
+    clear
+    call program restart
+    put "pilot_record norestart"
+    stata hidden immediate
+    clear
+    call program download
+    put "pilot_record noget"
+    stata hidden immediate
+    clear
+    call program command
+    put "pilot_record nocopy"
+    stata hidden immediate
+    clear
+    put "pilot_child dialog:unsafe"
+    stata hidden immediate
+    clear
+    call program datasets
+    call main.dataset.setvalue "?"
+    put "pilot_record unsafe"
+    stata hidden immediate
+    clear
+    call program ticket
+    call program datasets
+    put "pilot_record listed"
+    stata hidden immediate
+    clear
+    call program ticket
+    call main.dataset.setvalue "F"
+    put "pilot_record initial"
+    stata hidden immediate
+    clear
+    call main.code.setvalue "01"
+    call busy.settrue
+    call program pick
+    call busy.setfalse
+    put "pilot_child dialog:unavailable"
+    stata hidden immediate
+    clear
+    call program pick
+    put "pilot_record failed"
+    stata hidden immediate
+    clear
+    call program ticket
+    call program pick
+    put "pilot_record picked"
+    stata hidden immediate
+    clear
+    call program pick
+    put "pilot_record twice"
+    stata hidden immediate
+    clear
+    call program add_code
+    put "pilot_record nocode"
+    stata hidden immediate
+    clear
+    call main.code.setvalue "?"
+    call program pick
+    put "pilot_record blocked"
+    stata hidden immediate
+    clear
+    call program add_code
+    put "pilot_record blockedadd"
+    stata hidden immediate
+    clear
+    call main.code.setvalue "!"
+    call main.col.setvalue "!"
+    put "pilot_record neutral"
+    stata hidden immediate
+    clear
+    call program ticket
+    call main.col.setvalue "AREA"
+    put "pilot_record reopened"
+    stata hidden immediate
+    clear
+    call main.code.setvalue "03"
+    call program ticket
+    call program add_code
+    put "pilot_record added"
+    stata hidden immediate
+    clear
+    call program ticket
+    call program keep_all
+    put "pilot_record kept"
+    stata hidden immediate
+    clear
+    call program keep_all
+    put "pilot_record nocol"
+    stata hidden immediate
+    clear
+    call program pick
+    put "pilot_record nopick"
+    stata hidden immediate
+    clear
+    call program add_code
+    put "pilot_record noextra"
+    stata hidden immediate
+    clear
+    put "pilot_child dialog:unavailable"
+    stata hidden immediate
+    clear
+    call main.col.setvalue "GROUP"
+    put "pilot_record openfail"
+    stata hidden immediate
+    clear
+    call program ticket
+    call main.col.setvalue "GROUP"
+    put "pilot_record lastcol"
+    stata hidden immediate
+    clear
+    call program ticket
+    call program keep_all
+    put "pilot_record again"
+    stata hidden immediate
+    clear
+    call main.start.setvalue "2014"
+    put "pilot_child dialog:unavailable"
+    stata hidden immediate
+    clear
+    call program command
+    put "pilot_record badyear"
+    stata hidden immediate
+    clear
+    call program ticket
+    call program command
+    put "pilot_record edited"
+    stata hidden immediate
+    clear
+    call main.start.setvalue "2015"
+    call main.end.setvalue "2020"
+    call program ticket
+    call program download
+    put "pilot_record recheck"
+    stata hidden immediate
+    clear
+    call main.frame.setvalue "busy"
+    put "pilot_record named " /program command
+    stata hidden immediate
+    clear
+    call program download
+    put "pilot_record taken"
+    stata hidden immediate
+    clear
+    call main.frame.setvalue "study"
+    call program ticket
+    put "quietly log using study.log, text name(study) replace"
+    stata hidden immediate
+    clear
+    call program download
+    put "quietly log close study"
+    stata hidden immediate
+    clear
+    put "pilot_record study"
+    stata hidden immediate
+    clear
+    put "pilot_record refreshed " /program command
+    stata hidden immediate
+    clear
+    call main.frame.setvalue "bad-name"
+    call program command
+    clear
+    put "pilot_record invalid"
+    stata hidden immediate
+    clear
+    call main.frame.setvalue ""
+    put "pilot_child dialog:damaged"
+    stata hidden immediate
+    clear
+    call program download
+    put "pilot_record refused"
+    stata hidden immediate
+    clear
+    put "pilot_record final " /program command
+    stata hidden immediate
+    clear
+    call program ticket
+    put "quietly log using download.log, text name(download) replace"
+    stata hidden immediate
+    clear
+    call program download
+    put "quietly log close download"
+    stata hidden immediate
+    clear
+    put "pilot_record received"
+    stata hidden immediate
+    clear
+    call main.end.setvalue "2019"
+    call program ticket
+    call program download
+    put "pilot_record endonly"
+    stata hidden immediate
+    clear
+    put "pilot_child dialog:large"
+    stata hidden immediate
+    clear
+    call program restart
+    call program download
+    put "pilot_record large " /program command
+    stata hidden immediate
+    clear
+    put "pilot_child dialog:zero"
+    stata hidden immediate
+    clear
+    call program restart
+    call program download
+    put "pilot_record empty"
+    stata hidden immediate
+    clear
+    put "pilot_child dialog:unknown"
+    stata hidden immediate
+    clear
+    call program restart
+    call program download
+    put "pilot_record unknown"
+    stata hidden immediate
+    clear
+    call program command
+    put "pilot_record unavailable"
+    stata hidden immediate
+    clear
+    call program ticket
+    call program restart
+    put "pilot_record restored"
+    stata hidden immediate
+    clear
+END
+
+PROGRAM ticket
+BEGIN
+    put "pilot_child dialog:dialog"
+    stata hidden immediate
+    clear
+END
+
+// The test field starts the same programs as the buttons while the do-file runs.
+PROGRAM press
+BEGIN
+    if main.press.iseq("Download") {
+        call program download
+    }
+    if main.press.iseq("Copy") {
+        call program command
+    }
+    if main.press.iseq("List") {
+        call program datasets
+    }
+END
