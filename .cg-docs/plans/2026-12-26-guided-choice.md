@@ -50,6 +50,7 @@ The first line shows a guided path of links in the Results window. The second op
 | Do dialogs open without Stata's own window? | No. Batch Stata answers "not possible in Stata(console)", code 8005. | The links are the main way; the dialog is an addition. |
 | How long can a line with links be? | Above about 1,000 characters Stata shows the link's raw text. | Rule below. |
 | How long can the command in one link be? | 253 characters. From 254, Stata prints the raw link, in every form of link, in its window too. A click path in `DF_WDI_LABOR` (ten columns) needs up to 271; with shortened option names, up to 248 with a letter included. | Rule below; `get` and `choose` accept shortened option names. |
+| How many links fit on one line? | The commands together, each counted with 5 bytes more, may have 762 bytes on one screen row; from 763 the last link prints raw. Exact in 215 random lines, at any line size. Labels, other marks and plain text do not count: a line of 12,000 characters with one link works. | Rule below, with a margin. |
 | Do the links work in Positron? | Its Stata extension (0.1.3) sends the output as plain text: only the label of a link arrives, without its command. Same result in the server of VS Code. | The screen must also work without clicks: see "Without clicks". |
 | Do years mean what the user expects? | June 2015 to January 2020 gives 2016 to 2019 for yearly data: only years that lie fully inside. The number of rows is still right. | Show the years asked for and the years with data. |
 
@@ -93,7 +94,7 @@ The rules of the plans of steps 2 to 4 stay, except as said here. Code and tests
 | a code | that code becomes the only choice of the column (with `add`: one more); the column is no longer kept; `column()`, `add`, `letter()`, `search()` go away, so the next open column opens |
 | keep all of them | the column leaves `filters()` and enters `keep()`; the rest as above |
 | choose, change | `column()`; the column leaves `keep()`; its choice stays until another code is clicked |
-| add another | as "change", with `add`; only for a chosen column that has another code with data. The list leaves out what is already chosen |
+| add another | as "change", with `add`; beside every chosen column. The list leaves out what is already chosen; when no other code has data, the screen says so and offers the way back |
 | a letter | `letter()`; `column()` and `add` stay |
 | remove (years; filter on a measure or attribute) | only that goes away |
 | Start again, describe | only agency and dataset stay |
@@ -114,7 +115,7 @@ The rules of the plans of steps 2 to 4 stay, except as said here. Code and tests
 - Data360 does not say which codes hold data (404): one clear sentence and a link to `describe`, code 0, `r(N)` missing.
 - "Download" follows decision 2 and runs exactly the command that is shown, so its frame is the next `data360_1`, `data360_2`. (In the link, option names may be shortened; the request is the same.) When the number of rows is not known there is no "Download". The number is the one of the moment the screen was made; `get` still answers for itself, and a second click makes a second frame, as a command typed twice does. It is the only link of the package that downloads. It always stands on the same line as the number of rows.
 - Texts and links follow step 4: every text from the service passes through `screen()`; a link needs safe parts. A code that is unsafe or outside the official list is shown as text, with the reason, and never enters a command.
-- Length of links: the command in a link has at most 253 bytes. If the full command is longer, the link uses the shortened option names. If that is still longer (many codes in one column), there is no link: the code is shown as text, and one line says why, gives the "without clicks" command and names `db stdata360`, which has no such limit. No printed line is longer than 900 bytes, links included. The value of one option has at most 5,000 bytes, as in `get`; a choice that would pass it is refused.
+- Length of links: the command in a link has at most 253 bytes. If the full command is longer, the link uses the shortened option names. If that is still longer (many codes in one column), there is no link: the code is shown as text, and one line says why, gives the "without clicks" command and names `db stdata360`, which has no such limit. Links on one printed line share a second limit: add up each command's bytes plus 10; the sum stays at 750 or less, and further links go on the next line. Text without links has no limit. The value of one option has at most 5,000 bytes, as in `get`; a choice that would pass it is refused.
 
 **Dialog** (`stdata360.dlg`, new file in `stdata360.pkg`).
 
@@ -137,6 +138,11 @@ An independent review before any code (Codex Astra; report in `~/temp/stdata360-
 - An expected number of rows inside the command: a do-file would stop working whenever Data360 adds a year. The link exists only for up to 200,000 rows of exactly that command.
 - A limit on rows and a second count inside `get`: `get` stays as it is; the live tests compare the numbers.
 - Comparing the two answers for a changed column: the second one only fills the list, and each is checked by itself.
+
+Corrected while building step 1, after the first walk through `DF_WDI_LABOR`:
+
+- "No printed line above 900 bytes" was a guess at the cause of raw links. The real limit is on the commands of all links on one screen row (table of probes; files in `~/temp/stdata360-step5a/verify/raw`).
+- "add another" was to appear only where another code has data. The first answer cannot say that for a chosen column; it would take one more question per column at every click. It now stands beside every chosen column, and the next screen says when there is nothing to add.
 
 ## Requirements
 
