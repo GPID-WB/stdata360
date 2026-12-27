@@ -124,6 +124,10 @@ The rules of the plans of steps 2 to 4 stay, except as said here. Code and tests
 - The answer for the dialog holds the new state, the number of rows, the command, whether Download is allowed, then one record per column (name, text, state) and one per code (code, text, whether it can be chosen). It is read and checked completely before any list changes.
 - Names in lists follow the rule in the table of probes. A text longer than 2,000 bytes is cut between two characters, on screen only.
 - Another agency empties the dataset and the choices. Years that were edited but not yet asked for: Download and Copy first ask again, show the new number of rows and wait for a second press. So a command never leaves the dialog with a number that belongs to another selection.
+- No list ever starts on a real code or column that the user did not click: each starts with a line such as "Choose a code", which can be selected but sends nothing. Otherwise an impatient second press of "Choose" would take the next column's first code. This line also lets the user click the last column again to change it.
+- No button stays silent: when it cannot act, a box says why, also when Stata itself is busy with something else. After a change of years, the first press of Download or Copy says that the numbers are new and to press again.
+- Download shows its command in the Results window, as Stata's own dialogs do, and then the dialog says how many rows came and in which frame.
+- A dataset stands in the list once; the dialog, like `choose`, opens its latest version.
 - One action at a time: while an answer is on its way, other clicks do nothing. If a request fails, or the user presses Break, the dialog is free again before a box says so, the message is in the Results window, and the lists stay as they were.
 - The limit of decision 2 also holds for its Download button: above it, a box asks for one more choice; Copy still works.
 - Its window opens with `db stdata360` and through a link in the help file. Where Stata has no windows of its own, the help file points to `choose`.
@@ -143,6 +147,7 @@ Corrected while building step 1, after the first walk through `DF_WDI_LABOR`:
 - "No printed line above 900 bytes" was a guess at the cause of raw links. The real limit is on the commands of all links on one screen row (table of probes; files in `~/temp/stdata360-step5a/verify/raw`).
 - "add another" was to appear only where another code has data. The first answer cannot say that for a chosen column; it would take one more question per column at every click. It now stands beside every chosen column, and the next screen says when there is nothing to add.
 - The independent review of step 1 (Claude Opus; report in `~/temp/stdata360-step5a/review-choose/report.md`) found no wrong rows or codes, and four weak rules, corrected above: no way out of a selection without rows; commands wrapped by Stata stop with an error when copied; no `choose` command when links are too long and no column is open; a hint for `search()` that left out the earlier choices.
+- The independent review of step 2 (Claude Opus; report in `~/temp/stdata360-step5a/review-dialog/report.md`) found the same rows and commands as `choose` in 48,000 states, and a dialog that could stop answering or stay silent. The rules on the first line of each list, on silent buttons, on the command of Download and on versions come from it.
 
 ## Requirements
 
