@@ -60,7 +60,8 @@ Each link carries all the choices it needs, so an older link still works.
 Data360 counts the rows at the time of each screen. Only {bf:Download}
 downloads data. The link is offered for 1 to 200,000 rows. With more rows
 or a command too long for a link, the printed download command still works.
-"Not known" means Data360 did not give an answer. The selection may have data.
+If Stata says that Data360 did not report the number of rows, or does not say
+which codes hold data, the selection may still have data.
 
 {pstd}
 {bf:Use a dialog box.} Open {stata "db stdata360":db stdata360}. Click
