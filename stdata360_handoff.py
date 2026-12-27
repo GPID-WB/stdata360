@@ -1215,8 +1215,10 @@ def choice_screen(found: Selection, dataset: str) -> tuple[dict[str, str], list[
 
     describe = link("describe", restart, "describe")
     if answer.note and answer.rows is None:
-        lines = ["Data360 does not say which codes hold data here. Try " + describe + "."]
-        return dict(result, message_lines="1"), lines
+        # Some editors drop the link, so the command stands there too.
+        lines = typed_command(choice_command(restart, "describe"),
+                              "Data360 does not say which codes hold data here. Try " + describe + ".")
+        return dict(result, message_lines=str(len(lines))), lines
 
     lines = []
     next_command = ""

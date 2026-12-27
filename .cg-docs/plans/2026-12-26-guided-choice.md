@@ -70,7 +70,7 @@ The rules of the plans of steps 2 to 4 stay, except as said here. Code and tests
 - `filters()`, `start()` and `end()` mean what they mean in `get`, and go through the same checks.
 - `column()` opens one column. `keep()` lists columns for which the user keeps all codes. `add` adds the next click to the column's codes instead of replacing them. `letter()` and `search()` shorten a long list. The links write these options; users seldom type them, except `search()`.
 - `choose` and `get` accept shortened option names: `a`, `d`, `f`, `st`, `e`, and in `choose` also `c`, `k`, `l`; in `get` also `k` for `key`. `add`, `search` and `frame` stay whole. Full names always work, as before. Links need this; see "Length of links".
-- `column()` and `keep()` accept only dimensions that `filters()` accepts. A column cannot be in both `filters()` and `keep()`, nor twice in `keep()`. `add`, `letter()` and `search()` need `column()`; `add` needs a column with a chosen code; `letter()` and `search()` do not go together. `letter()` takes one letter or `other`. Wrong or missing options stop with 198, names and codes that do not fit the dataset with 8371.
+- `column()` and `keep()` accept only dimensions that `filters()` accepts. A column cannot be in both `filters()` and `keep()`, nor twice in `keep()`. `add`, `letter()` and `search()` need `column()`; `add` needs a column with a chosen code; `letter()` and `search()` do not go together. `letter()` takes one letter or `other`. Wrong or missing options stop with 198. What can only be judged with the dataset at hand stops with 8371: names and codes that do not fit it, and a column that stands twice in `keep()` or in both options.
 - A code or name in `filters()` that is not safe for a link stops with 8371 and points to `get`: `choose` never drops or changes a choice in silence.
 - Nothing is remembered between commands. Every link holds the whole state (choices, filters on other columns, kept columns, years), so an old link in the Results window still works, and nothing can become out of step.
 - Returned: `r(N)` rows of the selection (missing when Data360 does not say), `r(filters)`, `r(command)`, and the usual `r(agency)`, `r(dataflow)`, `r(endpoint)`, `r(version)`, `r(pyxcore_version)`, `r(python_version)`. No frame is made.
@@ -95,7 +95,7 @@ The rules of the plans of steps 2 to 4 stay, except as said here. Code and tests
 | choose, change | `column()`; the column leaves `keep()`; its choice stays until another code is clicked |
 | add another | as "change", with `add`; beside every chosen column. The list leaves out what is already chosen; when no other code has data, the screen says so and offers the way back |
 | a letter | `letter()`; `column()` and `add` stay |
-| remove (years; filter on a measure or attribute) | only that goes away |
+| remove (years; filter on a measure or attribute) | only that goes away. A `search()` text with characters that are not safe in a link goes too; it only shortens the list, it is no choice |
 | Start again, describe | only agency and dataset stay |
 
 **What is shown**, from top to bottom:
@@ -111,7 +111,7 @@ The rules of the plans of steps 2 to 4 stay, except as said here. Code and tests
 **Other rules.**
 
 - A selection without rows: no "Download"; the text says so and offers "change", "remove" for the years, and "Start again". A chosen code that has no data while others do is named; when the whole selection has no rows, no single code is blamed.
-- Data360 does not say which codes hold data (404): one clear sentence and a link to `describe`, code 0, `r(N)` missing.
+- Data360 does not say which codes hold data (404): one clear sentence, a link to `describe` and its command to type, code 0, `r(N)` missing.
 - "Download" follows decision 2 and runs exactly the command that is shown, so its frame is the next `data360_1`, `data360_2`. (In the link, option names may be shortened; the request is the same.) When the number of rows is not known there is no "Download". The number is the one of the moment the screen was made; `get` still answers for itself, and a second click makes a second frame, as a command typed twice does. It is the only link of the package that downloads. It always stands on the same line as the number of rows.
 - Texts and links follow step 4: every text from the service passes through `screen()`; a link needs safe parts. A code that is unsafe or outside the official list is shown as text, with the reason, and never enters a command.
 - Length of links: the command in a link has at most 253 bytes. If the full command is longer, the link uses the shortened option names. If that is still longer (many codes in one column), there is no link: the code is shown as text, and one line says why, gives the "without clicks" command (when no column is open: the complete `choose` command of this screen, and how `column()` and `add` change it) and names `db stdata360`, which has no such limit. Links on one printed line share a second limit: add up each command's bytes plus 10; the sum stays at 750 or less, and further links go on the next line. Text without links has no limit. The value of one option has at most 5,000 bytes, as in `get`; a choice that would pass it is refused.

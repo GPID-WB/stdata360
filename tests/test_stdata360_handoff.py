@@ -2097,6 +2097,8 @@ class ChooseTests(unittest.TestCase):
         self.assertEqual(self.result["rows"], "")
         self.assertEqual(self.result["command"], "")
         self.assertEqual(self.links, [("stdata360 describe, agency(A) dataflow(F)", "describe")])
+        self.assertEqual(text.splitlines()[-1], "stdata360 describe, agency(A) dataflow(F)")
+        self.assertEqual(self.result["message_lines"], "2")
         self.client.get_availability.side_effect = None
         for bad in (self.answer([], None), self.answer(count=0), self.answer(reference="other"),
                     self.answer(included=False), self.answer([self.key("AREA", "01")])):
