@@ -1,4 +1,4 @@
-*! version 0.6.0  26dec2026
+*! version 0.7.0  26dec2026
 // stdata360: find and download World Bank Data360 data in Stata (pilot).
 //
 // Only the Python library py-xcore contacts Data360. This file owns the
@@ -16,7 +16,7 @@
 //   4. stdata360_check         the setup check and separate Python program
 //   5. stdata360_setup         the private Python (Mac)
 //   6. stdata360_guidance      the setup messages
-//   7. stdata360_get           get, datasets, describe and their shared checks
+//   7. stdata360_get           get, datasets, describe, choose and their shared checks
 //   8. small helpers           version numbers, where the private Python is
 //   9. stdata360_setup_script  the setup script, written to a file at run time
 
@@ -29,6 +29,9 @@ program define stdata360, rclass
     gettoken subcommand rest : 0, parse(" ,")
     if `"`macval(subcommand)'"' == "check" {
         stdata360_check `macval(rest)'
+    }
+    else if `"`macval(subcommand)'"' == "choose" {
+        stdata360_listing choose `macval(rest)'
     }
     else if `"`macval(subcommand)'"' == "get" {
         stdata360_get `macval(rest)'
@@ -43,7 +46,7 @@ program define stdata360, rclass
         stdata360_setup `macval(rest)'
     }
     else if `"`macval(subcommand)'"' == "" {
-        display as error "stdata360: type {stata stdata360 setup}, {stata stdata360 check}, {cmd:stdata360 datasets}, {cmd:stdata360 describe} or {cmd:stdata360 get}."
+        display as error "stdata360: type {stata stdata360 setup}, {stata stdata360 check}, {cmd:stdata360 choose}, {cmd:stdata360 datasets}, {cmd:stdata360 describe} or {cmd:stdata360 get}."
         exit 198
     }
     else {
@@ -65,7 +68,7 @@ program define stdata360_settings, rclass
     // *! line of stdata360.sthlp and in the description in stdata360.pkg.
     // A unit test checks all four. Change it whenever either this file or
     // stdata360_handoff.py changes: the setup check compares only the number.
-    return local version "0.6.0"
+    return local version "0.7.0"
     // Placeholder: installable Python release. The tested py-xcore for now:
     // release 0.9.0, installed from its release-tag zip. An install from the
     // zip records the zip's address; an install from git records the commit.
@@ -224,6 +227,7 @@ program define stdata360_result, rclass
     if "`mode'" == "get" local keys `keys' table_rows table_columns text_measures
     local listing = inlist("`mode'", "datasets", "describe")
     if `listing' local keys `keys' table_rows table_columns message_lines
+    if "`mode'" == "choose" local keys `keys' message_lines rows filters command
     local fields 0
     file read `fh' line
     while !r(eof) {
@@ -231,7 +235,7 @@ program define stdata360_result, rclass
         mata: st_local("value", substr(st_local("line"),strpos(st_local("line"),"=")+1,.))
         mata: st_local("valid", strofreal(strpos(st_local("line"),"=")>1 & regexm(st_local("field"),"^[a-z_]+[0-9]*$") & strlen(st_local("field"))<=20))
         if !`valid' exit 198
-        if !strpos(" `keys' ", " `field' ") & !("`mode'"!="check" & regexm("`field'", "^(name|type)_[1-9][0-9]*$")) exit 198
+        if !strpos(" `keys' ", " `field' ") & !((`listing' | "`mode'"=="get") & regexm("`field'", "^(name|type)_[1-9][0-9]*$")) exit 198
         if "`seen_`field''" != "" exit 198
         local seen_`field' 1
         local ++fields
@@ -247,7 +251,13 @@ program define stdata360_result, rclass
     if !`valid' exit 198
     if ("`x_status'"=="ok") != ("`x_failure'"=="") exit 198
     if "`mode'"=="check" & !inlist("`x_failure'", "", "pyxcore_missing", "pyxcore_untested") exit 198
-    if "`mode'"!="check" & "`x_status'"=="ok" {
+    if "`mode'"=="choose" & "`x_status'"=="ok" {
+        // There is no table. Even an empty command or count needs its key.
+        if `fields' != `: word count `keys'' exit 198
+        mata: st_local("valid", strofreal(regexm(st_local("x_message_lines"),"^[1-9][0-9]*$") & regexm(st_local("x_rows"),"^[0-9]*$")))
+        if !`valid' exit 198
+    }
+    else if "`mode'"!="check" & "`x_status'"=="ok" {
         if `listing' local lines message_lines
         foreach field in table_rows table_columns `lines' {
             mata: st_local("valid", strofreal(regexm(st_local("x_`field'"),"^[1-9][0-9]*$")))
@@ -307,7 +317,7 @@ program define stdata360_text
         mata: errprintf("%s\n", st_strscalar("`escaped'"))
     }
     else if "`style'" == "subcommand" {
-        mata: errprintf("stdata360: %s%s%s is not a subcommand. Type {stata stdata360 setup}, {stata stdata360 check}, {cmd:stdata360 datasets}, {cmd:stdata360 describe} or {cmd:stdata360 get}.\n", char(34), st_strscalar("`escaped'"), char(34))
+        mata: errprintf("stdata360: %s%s%s is not a subcommand. Type {stata stdata360 setup}, {stata stdata360 check}, {cmd:stdata360 choose}, {cmd:stdata360 datasets}, {cmd:stdata360 describe} or {cmd:stdata360 get}.\n", char(34), st_strscalar("`escaped'"), char(34))
     }
     else if "`style'" == "command" {
         mata: errprintf("           {cmd:%s}\n", st_strscalar("`escaped'"))
@@ -810,8 +820,8 @@ end
 program define stdata360_get, rclass
     version 16
     // Every syntax error gives code 198, as the help file says.
-    capture noisily syntax , agency(string) dataflow(string) [key(string) ///
-        filters(string) start(string) end(string) frame(string)]
+    capture noisily syntax , Agency(string) Dataflow(string) [Key(string) ///
+        Filters(string) STart(string) End(string) frame(string)]
     if _rc == 1 exit 1
     if _rc exit 198
 
@@ -911,6 +921,14 @@ program define stdata360_listing, rclass
         local rc = _rc
         local options agency
     }
+    else if "`mode'" == "choose" {
+        capture noisily syntax , Agency(string) Dataflow(string) [Filters(string) ///
+            STart(string) End(string) Column(string) Keep(string) add Letter(string) search(string)]
+        local rc = _rc
+        if "`add'" != "" local add 1
+        local view screen
+        local options agency dataflow filters start end column keep add letter search view action code
+    }
     else {
         capture noisily syntax , agency(string) dataflow(string) [column(string) all frame(string)]
         local rc = _rc
@@ -920,7 +938,7 @@ program define stdata360_listing, rclass
     if `rc' exit 198
 
     mata: st_local("wildcard", strofreal(st_local("agency")=="*"))
-    if `wildcard' local agency
+    if `wildcard' & "`mode'" != "choose" local agency
     if "`all'" != "" local all 1
     foreach option of local options {
         mata: st_local("`option'", strtrim(st_local("`option'"))=="" ? "" : st_local("`option'"))
@@ -929,16 +947,40 @@ program define stdata360_listing, rclass
         stdata360_option `option' `value'
         local values `values' `value'
     }
-    if "`mode'" == "describe" {
+    if "`mode'" != "datasets" {
         foreach option in agency dataflow {
             local length : length local `option'
             if !`length' {
-                display as error "stdata360: describe needs `option'()."
+                display as error "stdata360: `mode' needs `option'()."
                 exit 198
             }
         }
         local length : length local column
-        if `length' local table codes
+        if "`mode'" == "choose" {
+            local letters : length local letter
+            local words : length local search
+            if !`length' & ("`add'" != "" | `letters' | `words') {
+                display as error "stdata360: add, letter() and search() need column()."
+                exit 198
+            }
+            if `letters' & `words' {
+                display as error "stdata360: use either letter() or search()."
+                exit 198
+            }
+            mata: st_local("valid", strofreal(regexm(strlower(st_local("letter")), "^([a-z]|other)?$")))
+            if !`valid' {
+                display as error "stdata360: letter() needs one letter from A to Z or other."
+                exit 198
+            }
+            // Compare whole names, without expanding any user text.
+            mata: st_local("chosen", " "+invtokens(tokens(subinstr(subinstr(st_local("filters"), ",", " "), "=", " = ")))+" ")
+            mata: st_local("found", strofreal(strpos(st_local("chosen")," "+st_local("column")+" = ")>0))
+            if "`add'" != "" & !`found' {
+                display as error "stdata360: add needs a column with a chosen code in filters()."
+                exit 198
+            }
+        }
+        else if `length' local table codes
         else if "`all'" != "" {
             display as error "stdata360: all needs column()."
             exit 198
@@ -959,7 +1001,8 @@ program define stdata360_listing, rclass
     local version "`r(version)'"
     local endpoint "`r(endpoint)'"
     stdata360_response `mode' "`request'" "`result'" "`message'" "`data'" "`log'" `fh' `report' `table'
-    foreach field in python_version pyxcore_version table_rows table_columns names types message_lines {
+    if "`mode'" == "choose" local detail rows filters command
+    foreach field in python_version pyxcore_version table_rows table_columns names types message_lines `detail' {
         mata: st_local("`field'", st_global("r(`field')"))
     }
 
@@ -987,9 +1030,17 @@ program define stdata360_listing, rclass
         forvalues i = 1/`message_lines' {
             mata: printf("%s\n", st_local("line`i'"))
         }
-        foreach field in version endpoint python_version pyxcore_version agency frame {
+        foreach field in version endpoint python_version pyxcore_version agency {
             return local `field' : copy local `field'
         }
+        if "`mode'" == "choose" {
+            foreach field in dataflow filters command {
+                return local `field' : copy local `field'
+            }
+            return scalar N = real("`rows'")
+            exit
+        }
+        return local frame : copy local frame
         if "`mode'" == "describe" {
             return local dataflow : copy local dataflow
             return local column : copy local column
@@ -1103,6 +1154,7 @@ program define stdata360_response, rclass
     version 16
     args mode request result message data log fh report table
     local detail = cond("`mode'"=="get", "text_measures", "message_lines")
+    if "`mode'" == "choose" local detail message_lines rows filters command
     stdata360_run `mode' "`request'" "`result'" "`message'" "`data'" "`log'"
     local python_exec `"`r(python_exec)'"'
     local started = r(started)
