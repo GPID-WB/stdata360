@@ -59,7 +59,7 @@ The owner approved the recommendation of each of the three, and the helper plan,
 
 1. **Name, and where the links of `datasets` lead.** *Recommended:* `stdata360 choose`; a click in `datasets` opens `choose`, which has a link to `describe`. The user then meets the easy way first. `describe` stays the same, as a reference and for do-files. Alternative: the links keep leading to `describe`; this leaves the hard way first.
 2. **A limit on the "Download" link.** *Recommended:* it appears up to 200,000 rows (about 10 seconds). Above that, the screen asks for one more choice and still shows the command, which works as always. Alternative: no limit; one wrong click could then ask for 3 million rows.
-3. **Faster commands.** *Recommended:* `stdata360 setup` also makes the compiled files, for a new and for an existing private Python. Every stdata360 command then takes about 0.7 seconds less. It costs 52 MB more in stdata360's own folder. The user types `stdata360 setup` once after the update. It can be undone: without those files everything works as today. Alternative: leave it out, and each click keeps waiting for the same work.
+3. **Faster commands.** *Recommended:* `stdata360 setup` also makes the compiled files, for a new and for an existing private Python. Every stdata360 command then takes about 0.7 seconds less. It costs about 70 MB more in stdata360's own folder (corrected on 27 Dec 2026: the first figure, 52 MB, left out Python's standard library; without that part the gain is 0.4 instead of 0.7 seconds). The user types `stdata360 setup` once after the update. It can be undone: without those files everything works as today. Alternative: leave it out, and each click keeps waiting for the same work.
 
 ## Rules between the files
 
