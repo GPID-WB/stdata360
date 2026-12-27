@@ -2,7 +2,7 @@
 project-name: "stdata360"
 team: "DECDG / GPID -- World Bank"
 created: "2026-12-01"
-last-reviewed: "2026-12-26"
+last-reviewed: "2026-12-27"
 ---
 
 # stdata360
@@ -23,4 +23,4 @@ stdata360 lets Stata users find datasets and codes and download Data360 data. It
 
 ## Current Focus
 
-Step 4 of the roadmap is pilot version 0.6.0 (ClickUp 1gar0bkq2jm). Start with an agency in `stdata360 datasets`, look up a dataset's columns and codes in `stdata360 describe`, then use those codes in `stdata360 get`. The listings go to Results and can also be copied to a frame. Follow `.cg-docs/plans/2026-12-25-list-datasets-and-codes.md`.
+Step 4b of the roadmap is pilot version 0.7.0 (ClickUp 1gar0bkq4bh). List an agency's datasets with `stdata360 datasets`, then open `stdata360 choose` to pick codes and download the data. The dialog, `db stdata360`, offers the same choices. Use `describe` to look up the full lists. On a Mac, run `stdata360 setup` once after updating for faster starts. Follow `.cg-docs/plans/2026-12-26-guided-choice.md`.

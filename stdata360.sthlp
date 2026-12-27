@@ -3,6 +3,8 @@
 {vieweralsosee "[D] frames intro" "help frames intro"}{...}
 {vieweralsosee "[P] PyStata integration" "help python"}{...}
 {vieweralsosee "[R] net" "help net"}{...}
+{viewerjumpto "Start here" "stdata360##start"}{...}
+{viewerjumpto "Options for choose" "stdata360##choose"}{...}
 {viewerjumpto "Pilot notice" "stdata360##pilot"}{...}
 {viewerjumpto "Syntax" "stdata360##syntax"}{...}
 {viewerjumpto "Description" "stdata360##description"}{...}
@@ -25,11 +27,74 @@
 {bf:stdata360} {hline 2} Find and download World Bank Data360 data in Stata (pilot)
 
 
+{marker start}{...}
+{title:Start here}
+
+{pstd}
+Use {cmd:stdata360 choose} to find data one choice at a time. If this is
+your first use, see {help stdata360##setup:Setting up Python}.
+
+{phang}
+1. List the datasets from the agency {cmd:WB.DEC}.
+
+{phang2}{stata "stdata360 datasets, agency(WB.DEC)":stdata360 datasets, agency(WB.DEC)}{p_end}
+
+{phang}
+2. In Results, click {cmd:DF_WDI_POPULATION} to open {cmd:choose} for the
+population dataset. Click {cmd:K}, then {cmd:KEN} (Kenya), then {cmd:POP}
+(Population). For sex, age and urbanization, click {cmd:_T} each time.
+
+{phang}
+3. Persons and Annual are marked "only option". Each is the one code
+with data for that column after your other choices. The download command
+includes it for you. Click {bf:Download} beside the count to bring the rows
+into a new frame, a separate table in Stata memory.
+
+{phang}
+4. Stata names the new frame, such as {cmd:data360_1}. Your open data stay as
+they are. Type {cmd:frame change data360_1} to work with the new table, and
+{cmd:frame change default} to go back.
+
+{pstd}
+Each link carries all the choices it needs, so an older link still works.
+Data360 counts the rows at the time of each screen. Only {bf:Download}
+downloads data. The link is offered for 1 to 200,000 rows. With more rows
+or a command too long for a link, the printed download command still works.
+"Not known" means Data360 did not give an answer. The selection may have data.
+
+{pstd}
+{bf:Use a dialog box.} Open {stata "db stdata360":db stdata360}. Click
+{bf:List datasets}, select a dataset, then choose codes from the list.
+{bf:Choose} sets the code, {bf:Add} adds one and {bf:Keep all} keeps the
+whole column. If you edit the years, the first press of {bf:Download} or
+{bf:Copy} refreshes the count. Check it and press again. {bf:Download}
+prints the command in Results. {bf:Copy} copies it for use in a do-file,
+a file of Stata commands, even above the 200,000-row limit.
+
+{pstd}
+{bf:Use the full list.} Use {help stdata360##finding:stdata360 describe}
+to look up columns or the full official list of codes, including when
+writing a do-file. It is also linked from each {cmd:choose} screen.
+
+{pstd}
+Links and the dialog work in Stata's own windows. The Stata extensions in
+Positron and VS Code show plain text. There, or in Stata without windows,
+open the dataset by typing
+
+{phang2}{cmd:stdata360 choose, agency(WB.DEC) dataflow(DF_WDI_POPULATION)}{p_end}
+
+{pstd}
+Use the command printed at the bottom of each {cmd:choose} screen.
+Replace {cmd:<code>} with the code you want. Use {cmd:///} to continue a
+line in a do-file or editor. In Stata's Command window, type it all on one
+line without {cmd:///}.
+
+
 {marker pilot}{...}
 {title:Pilot notice}
 
 {pstd}
-This is pilot version 0.6.0 for trying out with colleagues. It is not a release.
+This is pilot version 0.7.0 for trying out with colleagues. It is not a release.
 
 {phang}
 o It uses only the Data360 test service, at
@@ -38,47 +103,32 @@ version of the service kept for trials. It is not the production service,
 which is the one the public uses. You cannot choose another service.
 
 {phang}
-o It runs only with py-xcore 0.9.0. py-xcore is a Python library: reusable
-Python code, installed in the Python that {cmd:stdata360} runs.
-
-{phang}
-o Only that library contacts Data360. Stata never does.
-
-{phang}
-o On a Mac, {cmd:stdata360 setup} installs a private Python with py-xcore for
-{cmd:stdata360}, in a folder of its own. {cmd:stdata360} installs only into
-that folder, and never changes your permanent Python setting. See
-{help stdata360##setup:Setting up Python}.
-
-{phang}
-o Start with Kenya's total population in {help stdata360##examples:Examples}.
-
-{phang}
-o You need access to the test service.
+o You need access to the test service and py-xcore 0.9.0. py-xcore is a
+Python library, reusable code that makes all requests to Data360. On a Mac,
+{help stdata360##setup:Setting up Python} puts it in a private Python.
 
 {pstd}
-{bf:What to expect.} This version follows py-xcore, which is still in
-development. When the library becomes stable, {cmd:stdata360} will change too:
-its commands, options, stored results and the layout of the frame may all
-change, and do-files written for this version may need changes. After each
-update, read this help file again. Please tell us what you try and what
-fails. See {help stdata360##problems:Reporting problems}.
+The commands, options and results may change as py-xcore develops.
+Read this help file after each update.
 
 
 {marker syntax}{...}
 {title:Syntax}
 
 {pstd}
-Set up a private Python with py-xcore (Mac)
+Choose codes and build a download command
 
 {p 8 17 2}
-{cmd:stdata360 setup}
+{cmd:stdata360 choose}{cmd:,} {opt agency(string)} {opt dataflow(string)}
+[{opt filters(string)} {opt start(string)} {opt end(string)}
+{opt column(string)} {opt keep(string)} {opt add} {opt letter(string)}
+{opt search(string)}]
 
 {pstd}
-Check the setup
+Open the dialog box
 
 {p 8 17 2}
-{cmd:stdata360 check}
+{cmd:db stdata360}
 
 {pstd}
 List datasets
@@ -101,6 +151,18 @@ Download one table into a new frame
 {c -(}{opt filters(string)} | {opt key(string)}{c )-} [{opt start(string)}
 {opt end(string)} {opt frame(string)}]
 
+{pstd}
+Set up a private Python with py-xcore (Mac)
+
+{p 8 17 2}
+{cmd:stdata360 setup}
+
+{pstd}
+Check the setup
+
+{p 8 17 2}
+{cmd:stdata360 check}
+
 {synoptset 20}{...}
 {synopthdr}
 {synoptline}
@@ -112,6 +174,10 @@ dataflow{p_end}
 {synopt:{opt start(string)}}the first period to download{p_end}
 {synopt:{opt end(string)}}the last period to download{p_end}
 {synopt:{opt column(string)}}the column whose codes to show{p_end}
+{synopt:{opt keep(string)}}columns to keep in full in {cmd:choose}{p_end}
+{synopt:{opt add}}add the next code in {cmd:choose}{p_end}
+{synopt:{opt letter(string)}}show names starting with this letter{p_end}
+{synopt:{opt search(string)}}find a code or name in {cmd:choose}{p_end}
 {synopt:{opt all}}include the full official list with {opt column()}{p_end}
 {synopt:{opt frame(string)}}the name of a new frame for the listing or data{p_end}
 {synoptline}
@@ -127,22 +193,10 @@ For {cmd:describe}, use {opt all} only with {opt column()}.
 
 {pstd}
 Data360 is the World Bank's platform for development data. {cmd:stdata360}
-finds datasets and their codes and brings data into Stata. It asks the
-Python library py-xcore to make the requests.
-
-{pstd}
-{cmd:stdata360 setup} prepares, on a Mac, a private Python with the tested
-py-xcore, in a folder that {cmd:stdata360} picks. {cmd:stdata360 check},
-{cmd:stdata360 datasets}, {cmd:stdata360 describe} and {cmd:stdata360 get}
-run py-xcore in a separate Python program. They use the
-private Python when setup has completed it. Otherwise they use the Python
-that Stata is set to. A partly built private Python is skipped. See
+runs py-xcore in a separate Python program. It uses the private Python
+when setup is complete. Otherwise it uses the Python that Stata is set to.
+It can run while Python is already running inside Stata. See
 {help stdata360##setup:Setting up Python}.
-
-{pstd}
-These commands work even when Python is already running inside Stata. This
-includes the Stata MCP, the Stata connection of VS Code and Positron. The
-commands leave the Python inside Stata and its settings alone.
 
 {pstd}
 {cmd:stdata360 check} looks at your setup and reports it: the Stata version,
@@ -160,31 +214,11 @@ the data you already have open and does not replace them. See
 {help frames intro}.
 
 {pstd}
-What {cmd:stdata360 get} does, in order:
-
-{phang}
-1. It reads the options and sets aside room for the new frame. If the
-requested name is in use or Stata has no room, it stops before downloading.
-
-{phang}
-2. It runs the setup check. If the check fails, it stops with the same
-message and code as {cmd:stdata360 check}.
-
-{phang}
-3. It asks py-xcore to download the table using the series and periods
-requested. If Data360 has no data for a valid request,
-{cmd:stdata360 get} stops with code 8372 and creates no frame.
-
-{phang}
-4. The separate program writes a temporary Stata data file ({cmd:.dta}).
-Stata reads it into the new frame and deletes the file at the end. The frame
-holds the same columns, with the same names, in the same order, and the same
-rows.
-
-{pstd}
-The new frame appears only when the copy is complete. You stay in your
-current frame, and your current data are not touched. The new frame has no
-file name and is marked as unsaved.
+Before the download, {cmd:get} checks the options, reserves the frame
+and checks Python. If Data360 reports no rows, it stops with code 8372.
+Stata reads the rows from a temporary data file and shows the new frame
+only when the copy is complete. The frame keeps the order and names of
+the columns. It is unsaved, and you stay in your current frame.
 
 {pstd}
 The command keeps the numbers that py-xcore delivers. A measure is a
@@ -218,8 +252,8 @@ Stata asks for all agencies if you omit {opt agency()} or type {cmd:agency(*)}.
 On 25 December 2026, {cmd:WB.DEC}, {cmd:WB.DEC.IG} and {cmd:TN1} could be
 listed. The full list and the list for {cmd:WB.DEC.DG} could not be read.
 One incomplete entry can prevent py-xcore from reading a list (py-xcore
-issue 60). Ask for one agency or use {cmd:stdata360 describe} for a dataset
-whose code you know.
+issue 60). Ask for one agency or use {cmd:stdata360 choose} or
+{cmd:stdata360 describe} for a dataset whose code you know.
 
 {pstd}
 {cmd:stdata360 describe} needs the exact {opt agency()} and {opt dataflow()}.
@@ -230,10 +264,8 @@ Dimensions appear in the order used in {opt key()}, followed by measures
 and attributes. If Data360 gives a period with data, the dates are shown.
 
 {pstd}
-A dataset link opens its latest version in {cmd:describe}. A column link
-opens its codes. A click never starts a download. If a code contains
-characters that cannot be used in a link, Stata shows it as plain text.
-Type {opt column(string)} to ask for one column's list directly.
+A dataset link opens {cmd:choose} for its latest version. In {cmd:describe},
+a column link opens its codes. You can also give the column in {opt column()}.
 
 {pstd}
 By default, {opt column()} shows the codes that Data360 reports as having
@@ -279,6 +311,50 @@ does not say. Number columns in these frames are stored as {cmd:double}.
 Codes stay text. A name is blank when Data360 gives none.
 
 
+{marker choose}{...}
+{title:Options for stdata360 choose}
+
+{pstd}
+Give {opt agency()} and {opt dataflow()} to open a known dataset. A dataflow
+is Data360's name for a dataset. {opt filters()}, {opt start()} and
+{opt end()} work as in {help stdata360##options:stdata360 get}.
+
+{phang}
+{opt column(string)} opens the list of codes that have data with the
+other choices. Use a column with an official code list that identifies a
+series, such as {cmd:REF_AREA}. Without {opt column()}, the first column
+still open is shown.
+
+{phang}
+{opt keep(string)} lists columns to keep in full, separated by spaces.
+
+{phang}
+{opt add} makes the next code add to the codes already chosen in the column.
+
+{phang}
+{opt letter(string)} shows names starting with one letter (A to Z), or use
+{cmd:letter(other)} for names outside those groups.
+
+{phang}
+{opt search(string)} shows names or codes that contain the text. It ignores
+capital letters and accents. Use {opt search()} or {opt letter()}, one at
+a time. When there are over 40 codes, use a first letter or the search
+command above the list. At most 300 codes are shown at a time.
+
+{pstd}
+{opt add}, {opt letter()} and {opt search()} need {opt column()}. To use
+{opt add}, first choose a code in {opt filters()} for that column.
+Use each column only once, in {opt keep()} or {opt filters()}.
+{opt keep()} takes the same kind of column as {opt column()}.
+
+{pstd}
+In {cmd:choose} and {cmd:get}, the short forms are {cmd:a} for {opt agency()},
+{cmd:d} for {opt dataflow()}, {cmd:f} for {opt filters()}, {cmd:st} for
+{opt start()} and {cmd:e} for {opt end()}, plus {cmd:c}, {cmd:k} and {cmd:l}
+for {opt column()}, {opt keep()} and {opt letter()} in {cmd:choose} and
+{cmd:k} for {opt key()} in {cmd:get}.
+
+
 {marker options}{...}
 {title:Options for stdata360 get}
 
@@ -315,7 +391,8 @@ dataset. It can be large and can take a long time to download.
 {opt start(string)} and {opt end(string)} set the first and last periods to
 download, including those periods. If a bound is omitted, that end of the
 range is open. For yearly data, give years such as {cmd:start(2015)} and
-{cmd:end(2020)}.
+{cmd:end(2020)}. When you give dates, a year counts only if the full year
+lies inside the dates you asked for.
 
 {phang}
 {opt frame(string)} gives the new frame a valid, unused Stata name. Names
@@ -359,25 +436,20 @@ your Stata session.
 
 {pstd}
 {bf:Where.} Everything goes into one folder, {cmd:~/.local/share/stdata360}
-({cmd:~} is your home folder): the environment in {cmd:python}, Python itself
-in {cmd:pythons}, {cmd:uv} in {cmd:uv} if setup installed it, and a log in
-{cmd:setup.log}. Setup keeps its files in this folder. It also uses two
-short-lived files in Stata's temporary folder. It writes no shell profile and
-no Stata setting.
+({cmd:~} is your home folder). This includes {cmd:setup.log}. Setup also
+uses temporary files. It leaves your Stata and Terminal settings alone.
 
 {pstd}
-{bf:Size and time.} About 270 MB on disk. The first time, setup downloads
-about 100 to 200 MB and can take a few minutes. Stata shows no progress and
-waits until it is done. Setup removes its download cache at the end.
+{bf:Size and time.} About 270 MB on disk for Python and its libraries, plus
+about 70 MB for files that help commands start faster. The first setup
+downloads about 100 to 200 MB and can take a few minutes.
 
 {pstd}
-{bf:Running it again.} If the private Python is complete, holds the tested
-py-xcore and records the tested {cmd:constraints.txt} address, setup says
-"already set up" and changes nothing. Otherwise, for
-example after an interrupted run or when a new version of {cmd:stdata360}
-needs another py-xcore, it builds the private Python again from the start.
-Setup builds a Python for the chip type Stata runs on (Apple Silicon or
-Intel), and builds it again if the chip type or the Python version differs.
+{bf:Running it again.} Setup downloads nothing if the private Python is
+complete and matches the version needed. It prepares the faster start
+files if needed. When they are already ready, setup says "already set up".
+If Python is incomplete or the required version or chip type differs,
+setup builds it again.
 
 {pstd}
 {bf:One at a time.} Only one setup runs at a time in the folder. If Stata
@@ -478,6 +550,17 @@ to change the one Stata is set to, restart Stata before typing
 
 
 {marker update}{...}
+{title:Updating the package}
+
+{pstd}
+Install again from the same place with {cmd:replace}. On a Mac, type
+{cmd:stdata360 setup} once after the update. It saves files that Python
+would otherwise prepare each time. Each Python-based command started about
+0.7 seconds faster on the Mac used for the measurement. Preparing these
+files needs 128 MB free and uses about 70 MB more on disk. Setup downloads
+nothing for a complete private Python. If the files cannot be prepared,
+commands work as before. Then type {cmd:stdata360 check}.
+
 {title:Updating from 0.4.0}
 
 {pstd}
@@ -511,31 +594,10 @@ add folders where Python looks for libraries: {cmd:PYTHONPATH} and Stata's
 {phang2}{stata "stdata360 check":. stdata360 check}{p_end}
 
 {pstd}
-Start with the agency {cmd:WB.DEC} and find the population dataset.{p_end}
-{phang2}{cmd:. stdata360 datasets, agency(WB.DEC)}{p_end}
-
-{pstd}
-Open {cmd:DF_WDI_POPULATION} to see its columns.{p_end}
-{phang2}{cmd:. stdata360 describe, agency(WB.DEC) dataflow(DF_WDI_POPULATION)}{p_end}
-
-{pstd}
-Look up the indicator code {cmd:POP} (Population) and the area code
-{cmd:KEN} (Kenya).{p_end}
-{phang2}{cmd:. stdata360 describe, agency(WB.DEC) dataflow(DF_WDI_POPULATION) column(INDICATOR)}{p_end}
-{phang2}{cmd:. stdata360 describe, agency(WB.DEC) dataflow(DF_WDI_POPULATION) column(REF_AREA)}{p_end}
-
-{pstd}
-Choose Kenya's total population by name, yearly from 2015 through 2020.
-The column listing can print a {cmd:get} command to copy into a do-file
-(a file of Stata commands). Replace each {cmd:<code>} with a code from the
-list. For Kenya, type this completed command on one line.{p_end}
+Use {help stdata360##start:Start here} for the click path. To download
+Kenya's total population for 2015 to 2020 in a do-file, use the full
+command with the years added.{p_end}
 {phang2}{cmd:. stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) filters(REF_AREA=KEN INDICATOR=POP SEX=_T AGE=_T URBANIZATION=_T UNIT_MEASURE=PS FREQ=A) start(2015) end(2020)}{p_end}
-
-{pstd}
-Use all seven names to pick one series. If you leave out a name, all
-available categories for that name come back. With no {opt frame()}, the
-command uses {cmd:data360_1} if that name is free and tells you which name
-it used.{p_end}
 
 {pstd}
 Choose the same data by key and name the new frame {cmd:kenya}.{p_end}
@@ -544,17 +606,6 @@ Choose the same data by key and name the new frame {cmd:kenya}.{p_end}
 {pstd}
 Browse the first rows while staying in your current frame.{p_end}
 {phang2}{cmd:. frame kenya: list TIME_PERIOD OBS_VALUE in 1/5}{p_end}
-
-{pstd}
-Work inside the new frame. To go back later, type {cmd:frame change} and the
-name of your earlier frame ({cmd:default}, unless you changed it).{p_end}
-{phang2}{cmd:. frame change kenya}{p_end}
-
-{pstd}
-If you no longer need the frame, drop it from another frame before reusing
-the name.{p_end}
-{phang2}{cmd:. frame change default}{p_end}
-{phang2}{cmd:. frame drop kenya}{p_end}
 
 {pstd}
 Use {cmd:key(*)} for a whole dataset. Try it with milled rice. A whole
@@ -599,14 +650,30 @@ range but is not 3.13; empty otherwise{p_end}
 Python is ready:
 
 {synoptset 22}{...}
-{synopt:{cmd:r(status)}}{cmd:ready} (just built) or {cmd:already} (it was
-complete; nothing was changed){p_end}
+{synopt:{cmd:r(status)}}{cmd:ready} (just built) or {cmd:already} (Python
+was complete, possibly with new files for faster starts){p_end}
 {synopt:{cmd:r(home)}}the folder of the private Python{p_end}
 {synopt:{cmd:r(python_exec)}}full path of the private Python{p_end}
 {synopt:{cmd:r(python_version)}}its version{p_end}
 {synopt:{cmd:r(pyxcore_version)}}the py-xcore version in it{p_end}
 {synopt:{cmd:r(log)}}full path of the log{p_end}
-{synopt:{cmd:r(uv)}}the {cmd:uv} program that setup used{p_end}
+{synopt:{cmd:r(uv)}}the {cmd:uv} program that setup used, empty if Python was
+already complete{p_end}
+{p2colreset}{...}
+
+{pstd}
+{cmd:stdata360 choose} creates no frame. It stores the following in {cmd:r()}:
+
+{synoptset 22}{...}
+{synopt:{cmd:r(N)}}row count, missing ({cmd:.}) if Data360 did not report it{p_end}
+{synopt:{cmd:r(filters)}}filters chosen so far, without "only option" codes{p_end}
+{synopt:{cmd:r(command)}}the full download command, empty if unavailable{p_end}
+{synopt:{cmd:r(agency)}}agency requested{p_end}
+{synopt:{cmd:r(dataflow)}}dataset requested{p_end}
+{synopt:{cmd:r(endpoint)}}address of the service that was used{p_end}
+{synopt:{cmd:r(version)}}version of {cmd:stdata360}{p_end}
+{synopt:{cmd:r(pyxcore_version)}}version of py-xcore used{p_end}
+{synopt:{cmd:r(python_version)}}version of Python used{p_end}
 {p2colreset}{...}
 
 {pstd}
@@ -672,6 +739,8 @@ do-file, you can read it in {cmd:_rc} after {helpb capture}.
 {opt all} only with {opt column()}. An option with only spaces counts as
 omitted for either listing command. {cmd:get} needs {opt agency()},
 {opt dataflow()} and exactly one of {opt key()} and {opt filters()}.
+{cmd:choose} needs {opt agency()} and {opt dataflow()}. See the
+{help stdata360##choose:options for choose} for which options go together.
 Each query option must be valid UTF-8 (the way Stata reads text)
 and no longer than 5,000 bytes. Give {opt frame()} a valid Stata name
 without two underscores at the start. This is Stata's standard code.{p_end}
@@ -726,7 +795,10 @@ then type {cmd:stdata360 setup}.{p_end}
 can be unknown or have no datasets. {cmd:describe} refuses an unknown
 {opt column()} and names the available columns. It also refuses a column
 without a list of codes. For {cmd:TIME_PERIOD} it points to {opt start()}
-and {opt end()}. For {cmd:get}, check the agency, dataset, key, filter names
+and {opt end()}. {cmd:choose} refuses a column repeated in {opt keep()} or
+included in both {opt keep()} and {opt filters()}. It also refuses invalid
+names or codes, and names, codes or dates that cannot be used in links.
+For {cmd:get}, check the agency, dataset, key, filter names
 and codes, or the periods. Match names and codes exactly, including capital
 letters.{p_end}
 {synopt:{cmd:8372}}{cmd:no_data}. The list of datasets or the list of codes
@@ -740,6 +812,8 @@ if available.{p_end}
 {p2colreset}{...}
 
 {pstd}
+{cmd:choose} can succeed with zero rows or with the count missing.
+A missing count means Data360 did not say. See {cmd:r(N)}.
 An interruption uses Stata's code 1.
 
 {pstd}
