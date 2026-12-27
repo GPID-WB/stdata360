@@ -83,7 +83,7 @@ The rules of the plans of steps 2 to 4 stay, except as said here. Code and tests
 1. Read the structure; check the names; ask for availability with the choices and years.
 2. Check the answer with the same function as `describe`. With choices, one thing changes: a count of zero means "nothing for this selection", not "no data in the dataset". `describe` keeps its question as it is, without extra arguments.
 3. The state of each dimension that `filters()` accepts: *chosen* (in `filters()`), *kept* (in `keep()`), *only option* (one code left, and that code can go into `filters()`), or *open*. All codes in the answer count, also those outside the official list: a good code beside an unlisted one is not the only option, because the command would lose rows. "Only option" is worked out again at each click and never written into `filters()` of a link.
-4. The open column is `column()`, or else the first open one in the order of the key. When none is open, or the selection has no rows, no list is shown, only the table and what follows it.
+4. The open column is `column()`, or else the first open one in the order of the key. When none is open, no list is shown, only the table and what follows it. When the selection has no rows, a list is shown only for a column that is already chosen and was opened with "change" or "add another": its second question can still find codes with data, and this is the way out.
 5. Its list holds the codes that still have data with all OTHER choices. For a column that is already chosen, this needs a second question without that column. The number of rows always comes from the first question.
 6. The command holds the chosen codes and the "only option" codes, in key order; then filters on measures and attributes that the user typed; then the years. It never holds `<code>`. When nothing is chosen because every column is kept, it holds `key(*)`, as `get` needs one of the two.
 
@@ -102,20 +102,20 @@ The rules of the plans of steps 2 to 4 stay, except as said here. Code and tests
 **What is shown**, from top to bottom:
 
 - The open column: its name, how many codes still have data, and one code per line as a link with its name. The total (`_T`) comes first, then by name. Then "keep all of them".
-- More than 40 codes: the first letters as links, as many per line as the length allows. Codes without a name, or whose name starts with no letter from A to Z, are under "other"; a letter with an accent counts as its plain letter. One line shows how to use `search()`, which looks in codes and names and ignores capital letters. At most 300 codes; then one line says how many are left.
+- More than 40 codes: the first letters as links, as many per line as the length allows. Codes without a name, or whose name starts with no letter from A to Z, are under "other"; a letter with an accent counts as its plain letter. Then the complete `choose` command with `search(words)`, holding all choices made so far; `search()` looks in codes and names and ignores capital letters and accents. At most 300 codes; then one line says how many are left.
 - The table of all dimensions: the chosen names and codes with "change" and "add another"; "only option"; "all N" with "choose"; or "N options" with "choose". Columns without a list of codes say that everything comes back.
 - The years asked for, with "remove"; the years with data in this selection; and how to add `start()` and `end()`. Filters on measures and attributes, with "remove" and the remark that Data360 does not say which of their codes hold data.
 - "This selection has N rows.", then the links "Download" and "Start again", then a link to `describe`.
-- The command, wrapped by Stata, in full.
+- The command in full, in a form that works when copied: on one line when it fits in 76 columns, else broken between options or codes with ` ///`, for a do-file or a selection in an editor. The same form holds for every command printed to be typed. (`///` does not work in Stata's Command window; there the links and the dialog do the work.)
 - Without clicks: one line with the next `choose` command to type, with `<code>` in the place of the code. `<code>` left in is refused, as in `get`. This is how `choose` works in Positron.
 
 **Other rules.**
 
-- A selection without rows: no "Download"; the text says so and offers "change", "remove" for the years, and "Start again". A chosen code that has no data while others do is named.
+- A selection without rows: no "Download"; the text says so and offers "change", "remove" for the years, and "Start again". A chosen code that has no data while others do is named; when the whole selection has no rows, no single code is blamed.
 - Data360 does not say which codes hold data (404): one clear sentence and a link to `describe`, code 0, `r(N)` missing.
 - "Download" follows decision 2 and runs exactly the command that is shown, so its frame is the next `data360_1`, `data360_2`. (In the link, option names may be shortened; the request is the same.) When the number of rows is not known there is no "Download". The number is the one of the moment the screen was made; `get` still answers for itself, and a second click makes a second frame, as a command typed twice does. It is the only link of the package that downloads. It always stands on the same line as the number of rows.
 - Texts and links follow step 4: every text from the service passes through `screen()`; a link needs safe parts. A code that is unsafe or outside the official list is shown as text, with the reason, and never enters a command.
-- Length of links: the command in a link has at most 253 bytes. If the full command is longer, the link uses the shortened option names. If that is still longer (many codes in one column), there is no link: the code is shown as text, and one line says why, gives the "without clicks" command and names `db stdata360`, which has no such limit. Links on one printed line share a second limit: add up each command's bytes plus 10; the sum stays at 750 or less, and further links go on the next line. Text without links has no limit. The value of one option has at most 5,000 bytes, as in `get`; a choice that would pass it is refused.
+- Length of links: the command in a link has at most 253 bytes. If the full command is longer, the link uses the shortened option names. If that is still longer (many codes in one column), there is no link: the code is shown as text, and one line says why, gives the "without clicks" command (when no column is open: the complete `choose` command of this screen, and how `column()` and `add` change it) and names `db stdata360`, which has no such limit. Links on one printed line share a second limit: add up each command's bytes plus 10; the sum stays at 750 or less, and further links go on the next line. Text without links has no limit. The value of one option has at most 5,000 bytes, as in `get`; a choice that would pass it is refused.
 
 **Dialog** (`stdata360.dlg`, new file in `stdata360.pkg`).
 
@@ -143,6 +143,7 @@ Corrected while building step 1, after the first walk through `DF_WDI_LABOR`:
 
 - "No printed line above 900 bytes" was a guess at the cause of raw links. The real limit is on the commands of all links on one screen row (table of probes; files in `~/temp/stdata360-step5a/verify/raw`).
 - "add another" was to appear only where another code has data. The first answer cannot say that for a chosen column; it would take one more question per column at every click. It now stands beside every chosen column, and the next screen says when there is nothing to add.
+- The independent review of step 1 (Claude Opus; report in `~/temp/stdata360-step5a/review-choose/report.md`) found no wrong rows or codes, and four weak rules, corrected above: no way out of a selection without rows; commands wrapped by Stata stop with an error when copied; no `choose` command when links are too long and no column is open; a hint for `search()` that left out the earlier choices.
 
 ## Requirements
 
