@@ -89,7 +89,9 @@ assert prior == after
 pilot_assert_state before
 
 foreach pair in "missing_flow 8371" "unavailable 8366" "untested 8365" "empty 8372" ///
-    "corrupt 8373" "short_message 8373" "extra_message 8373" "no_result 8373" {
+    "corrupt 8373" "short_message 8373" "extra_message 8373" "no_result 8373" ///
+    "crlf 8373" "differ_rows 8373" "differ_filters 8373" "differ_command 8373" ///
+    "differ_agency 8373" "differ_dataflow 8373" "differ_start 8373" "differ_end 8373" {
     gettoken ticket expected : pair
     local flow dataflow(F)
     if "`ticket'" == "empty" local flow

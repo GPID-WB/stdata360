@@ -88,7 +88,7 @@ else if "`pilot_scenario'" == "errors" {
 }
 else if "`pilot_scenario'" == "broken" {
     foreach ticket in short_message extra_message no_result omit_rows omit_filters ///
-        omit_command omit_message_lines unknown_key {
+        omit_command omit_message_lines unknown_key bad_rows {
         refused `ticket' 8373 "did not return a usable result" `flow'
     }
 }
