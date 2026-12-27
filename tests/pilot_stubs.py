@@ -221,6 +221,9 @@ def listing_error(scenario: str, path: str) -> Exception:
                         status_code=status)
 
 
+DIALOG_NAME = """$S_DATE ${d} $3.00 (2021 PPP) `x' "' {words}\t日本語\nline\\%09"""
+
+
 class StubClient:
     """Stand-in for one py-xcore client."""
 
@@ -232,6 +235,15 @@ class StubClient:
         if self.library.scenario in ERRORS:
             raise scenario_error(self.library.scenario)
         scenario = self.library.scenario
+        if scenario == "dialog":
+            import pandas as pd
+
+            assert kwargs == dict(key=None, filters={"AREA": ["01", "03"], "FREQ": ["Y"]},
+                                  start_period="2015", end_period="2020")
+            data = pd.DataFrame({"AREA": ["01", "03"], "FREQ": ["Y", "Y"]})
+            structure_client = StubLibrary()
+            structure_client.scenario = scenario
+            return SimpleNamespace(data=data, structure=StubClient(structure_client).get_schema(*args))
         data = scenario_data(scenario)
         return SimpleNamespace(data=data, structure=structure(scenario, list(data.columns)))
 
@@ -269,6 +281,8 @@ class StubClient:
                              name=label, **options)
 
         areas = [("03", "South"), ("02", None), ("01", SPECIAL)]
+        if scenario in ("dialog", "large", "corrupt", "short_message", "extra_message"):
+            areas = [("01", DIALOG_NAME), ("03", "x" * 1995 + "é")]
         if scenario == "many":
             areas = [(f"{n:03}", f"Place{n:03}") for n in range(301, 0, -1)]
         return Schema(context="dataflow", agency="A", id="G" if scenario == "wrong_flow" else "F",
@@ -276,6 +290,9 @@ class StubClient:
                           item("STATUS", Role.ATTRIBUTE, [("E", "Estimate")], attachment_level="O"),
                           item("VALUE", Role.MEASURE),
                           item("AREA", Role.DIMENSION, areas, SPECIAL),
+                          *([item("GROUP", Role.DIMENSION, [("A", "First"), ("B", "Second")])]
+                            if scenario in ("dialog", "large", "corrupt", "short_message",
+                                            "extra_message") else []),
                           item("FREQ", Role.DIMENSION, [("Y", "Annual"), ("Q", "Quarterly")]),
                           item("TIME_PERIOD", Role.DIMENSION),
                       ]))
@@ -304,13 +321,17 @@ class StubClient:
         keys = [CubeKeyValue("FREQ", [CubeValue("Y")]),
                 CubeKeyValue("TIME_PERIOD", [], time_range=period),
                 CubeKeyValue("AREA", [CubeValue(code) for code in areas])]
+        if scenario in ("dialog", "large", "corrupt", "short_message", "extra_message"):
+            # C is available but has no entry in the official list.
+            keys.append(CubeKeyValue("GROUP", [CubeValue("A"), CubeValue("C")]))
         if scenario == "incomplete":
             keys.pop()
         if scenario == "zero":
             keys.clear()
         return AvailabilityConstraint(
             constraint_attachment=ConstraintAttachment(None, dataflows=[reference]),
-            cube_region=CubeRegion(keys), obs_count=0 if scenario == "zero" else 400)
+            cube_region=CubeRegion(keys),
+            obs_count={"zero": 0, "large": 200001, "dialog": 2}.get(scenario, 400))
 
     def close(self) -> None:
         self.library.closed += 1

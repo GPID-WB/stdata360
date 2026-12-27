@@ -13,12 +13,14 @@ import re
 import sys
 import unicodedata
 import warnings
+import zlib
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from platform import python_version
 from dataclasses import dataclass, replace
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, distribution
+from itertools import groupby
 from typing import Any
 
 # Must equal the version of stdata360.ado. The command compares the two.
@@ -575,12 +577,16 @@ def no_datasets() -> GetFailure:
     return GetFailure("no_data", "no_datasets", ["stdata360: the service lists no datasets."])
 
 
-def datasets(client: Any, agency: str) -> tuple[list[Column], list[str]]:
+def dataset_rows(client: Any, agency: str) -> list[tuple]:
     flows = client.get_dataflows(agency) if agency else client.get_dataflows()
     if not flows:
         raise no_datasets()
-    rows = sorted((getattr(f.agency, "id", f.agency), f.id, f.version, f.name or "")
+    return sorted((getattr(f.agency, "id", f.agency), f.id, f.version, f.name or "")
                   for f in flows)
+
+
+def datasets(client: Any, agency: str) -> tuple[list[Column], list[str]]:
+    rows = dataset_rows(client, agency)
     lines = ["Select a dataset to open stdata360 choose for its latest version.", TWO_COLUMNS]
     previous = None
     for owner, flow, version, name in rows:
@@ -990,33 +996,29 @@ def choice_link(label: str, command: str) -> str:
     return '{stata "' + command + '":' + screen(label) + '}'
 
 
-def choose(client: Any, request: dict[str, str]) -> tuple[dict[str, str], list[str]]:
-    agency, flow = request["agency"], request["dataflow"]
-    schema = client.get_schema(agency, flow)
-    if (schema.agency, schema.id) != (agency, flow) or not schema.components:
-        raise invalid_answer("The dataset structure is missing or for another dataset.")
-    state = read_choice(request, schema)
+@dataclass(frozen=True)
+class Selection:
+    state: Choice
+    answer: Availability
+    dims: list[Any]
+    names: dict[str, dict[str, str]]
+    only: dict[str, list[str]]
+    download: Choice
+    command: str
+    focus: str
+    other: Availability
+    options: set[str]
+
+    @property
+    def can_download(self) -> bool:
+        return self.answer.rows is not None and 0 < self.answer.rows <= 200000
+
+
+def selection(client: Any, schema: Any, state: Choice) -> Selection:
+    """Both views count all choices, but offer codes with the open column removed."""
     answer = availability(client, schema, state.filters, state.start, state.end)
-    result = dict(rows="" if answer.rows is None else str(answer.rows),
-                  filters=filter_text(state.filters), command="")
-    restart = change(state, "clear")
-    no_link = False
-
-    def link_command(target: Choice, mode: str = "choose") -> str:
-        nonlocal no_link
-        command = choice_command(target, mode, link=True)
-        if not command:
-            no_link = True
-        return command
-
-    def link(label: str, target: Choice, mode: str = "choose") -> str:
-        return choice_link(label, link_command(target, mode))
-
-    describe = link("describe", restart, "describe")
     if answer.note and answer.rows is None:
-        lines = ["Data360 does not say which codes hold data here. Try " + describe + "."]
-        return dict(result, message_lines="1"), lines
-
+        return Selection(state, answer, [], {}, {}, state, "", "", answer, set())
     dims = list(schema.components.dimensions)
     names = {d.id: {c.id: c.name or "" for c in code_list(d).codes} for d in dims if in_filters(d)}
     only = {}
@@ -1035,23 +1037,192 @@ def choose(client: Any, request: dict[str, str]) -> tuple[dict[str, str], list[s
     ordered = {name: full[name] for name in names if name in full}
     ordered.update((k, v) for k, v in state.filters.items() if k not in names)
     download = replace(state, filters=ordered)
-    result["command"] = choice_command(download, "get")
-    if not result["command"]:
+    command = choice_command(download, "get")
+    if not command:
         raise choice_error("The selection exceeds 5,000 bytes in filters(). Choose fewer codes.")
     focus = state.column or next(iter(pending), "")
-    lines = []
-    next_command = ""
-    instruction = ""
+    other = answer
+    options = set()
     if focus and (answer.rows != 0 or focus in state.filters):
-        other = answer
         if focus in state.filters:
             rest = {k: v for k, v in state.filters.items() if k != focus}
             other = availability(client, schema, rest, state.start, state.end)
-        official = names[focus]
         selected = state.filters.get(focus, [])
         options = other.codes.get(focus, set())
         if state.add:
             options = options.difference(selected)
+    else:
+        focus = ""
+    return Selection(state, answer, dims, names, only, download, command, focus, other, options)
+
+
+def dialog_record(kind: str, status: str, value: str, text: str) -> str:
+    """The last field is literal text. Never put an unsafe value into a control."""
+    def encode(text: str) -> str:
+        if "\0" in text:
+            raise invalid_answer("A name contains a character that Stata cannot show.")
+        return text.replace("%", "%25").replace("\t", "%09").replace("\n", "%0A").replace("\r", "%0D")
+
+    text = text.encode()[:2000].decode(errors="ignore")
+    return "\t".join((kind, status, encode(value), encode(text)))
+
+
+def dialog_result(state: Choice, records: list[str], rows: int | None = None,
+                  command: str = "", allowed: bool = False, notice: str = ""):
+    fields = dict(agency=state.agency, dataflow=state.dataflow, filters=filter_text(state.filters),
+                  keep=" ".join(state.keep), column=state.column, start=state.start, end=state.end,
+                  rows="" if rows is None else str(rows), command=command,
+                  allowed=str(int(allowed)), notice=notice)
+    lines = [f"{key}\t{value}" for key, value in fields.items()] + records
+    # Check the complete reply, including the order and the text of the last item.
+    check = zlib.adler32("".join(line + "\n" for line in lines).encode())
+    lines.append(f"end\t{check}")
+    return dict(message_lines=str(len(lines)), rows=fields["rows"],
+                filters=fields["filters"], command=command), lines
+
+
+def dialog_datasets(client: Any, agency: str):
+    if not safe(agency):
+        raise choice_error("Enter one agency.")
+    records = []
+    # A click opens the latest version. Keep its label, even for 1.10 after 1.9.
+    for (owner, flow), versions in groupby(dataset_rows(client, agency), key=lambda row: row[:2]):
+        if owner != agency:
+            raise invalid_answer("A dataset is for another agency.")
+        _, _, version, name = max(versions, key=lambda row: tuple(map(int, re.findall(r"[0-9]+", row[2]))))
+        usable = safe(flow) and len(flow) <= 5000
+        label = f"{flow}  {name} ({version})"
+        records.append(dialog_record("dataset", str(int(usable)), flow, label))
+    return dialog_result(Choice(agency, "", {}), records)
+
+
+def dialog_choice(state: Choice, request: dict[str, str], schema: Any) -> Choice:
+    action, code, column = request["action"], request["code"], state.column
+    if not action:
+        return change(state, "open", column) if column else state
+    if action == "add":
+        if column not in state.filters:
+            raise choice_error("Choose a code in this column before adding another.")
+        if code in state.filters[column]:
+            raise choice_error("That code is already chosen.")
+    if code:
+        item = next(d for d in schema.components.dimensions if d.id == column)
+        if not safe(code) or code not in {c.id for c in code_list(item).codes}:
+            raise choice_error("Choose a code from this column's list.")
+    target = change(state, action, column, code)
+    if not choice_command(target):
+        raise choice_error("The selection exceeds 5,000 bytes. Choose fewer codes.")
+    return target
+
+
+def code_reason(official: dict, code: str) -> str:
+    if code not in official:
+        return "outside the official list"
+    return "" if safe(code) else "unsafe for a link"
+
+
+def ordered_codes(options: set[str], official: dict) -> list[str]:
+    return sorted(options, key=lambda c: (c != "_T", official.get(c, "").casefold(), c))
+
+
+def choice_dialog(found: Selection):
+    state, answer, focus = found.state, found.answer, found.focus
+    records = []
+    for dim in found.dims:
+        key = dim.id
+        label = dim.name or key
+        if key not in found.names or not safe(key):
+            status, detail = "fixed", "all values"
+        elif key in found.download.filters:
+            status = "only" if key in found.only else "chosen"
+            parts = []
+            for code in found.download.filters[key]:
+                title = found.names[key][code]
+                part = f"{title} ({code})" if title else code
+                if answer.rows != 0 and code not in answer.codes[key]:
+                    part += " (no data)"
+                parts.append(part)
+            detail = ", ".join(parts)
+            if status == "only":
+                detail += " (only option)"
+        elif key in state.keep:
+            status, detail = "kept", f"all {len(answer.codes[key])}"
+        else:
+            status, detail = "open", f"{len(answer.codes[key])} options"
+        records.append(dialog_record("column", status, key, f"{label}  —  {detail}"))
+    if focus:
+        official = found.names[focus]
+        for code in ordered_codes(found.options, official):
+            reason = code_reason(official, code)
+            if not reason and not choice_command(change(state, "pick", focus, code)):
+                reason = "selection too long"
+            text = f"{code}  {official.get(code, '')}"
+            if reason:
+                text = f"({reason})  {text}"
+            records.append(dialog_record("code", "0" if reason else "1", code, text))
+    if answer.rows is None:
+        notice = "Rows not known."
+        if answer.note:
+            notice += " Data360 does not list codes here. Try stdata360 describe."
+    elif answer.rows == 0:
+        notice = "0 rows. Change a choice or the years, or start again."
+    else:
+        notice = f"{answer.rows:,} {'row' if answer.rows == 1 else 'rows'}."
+        if not found.can_download:
+            notice += " Make one more choice to download here."
+    if focus and found.other.note and found.other.rows is None:
+        notice += " Other codes are not known."
+    return dialog_result(replace(state, column=focus), records, answer.rows, found.command,
+                         found.can_download, notice)
+
+
+def choose(client: Any, request: dict[str, str]) -> tuple[dict[str, str], list[str]]:
+    agency, flow = request["agency"], request["dataflow"]
+    dialog = request["view"] == "dialog"
+    if dialog and not flow:
+        return dialog_datasets(client, agency)
+    schema = client.get_schema(agency, flow)
+    if (schema.agency, schema.id) != (agency, flow) or not schema.components:
+        raise invalid_answer("The dataset structure is missing or for another dataset.")
+    state = read_choice(request, schema)
+    if dialog:
+        state = dialog_choice(state, request, schema)
+    found = selection(client, schema, state)
+    if dialog:
+        return choice_dialog(found)
+    return choice_screen(found, schema.name or flow)
+
+
+def choice_screen(found: Selection, dataset: str) -> tuple[dict[str, str], list[str]]:
+    state, answer = found.state, found.answer
+    dims, names, only = found.dims, found.names, found.only
+    download, focus, other, options = found.download, found.focus, found.other, found.options
+    full = download.filters
+    result = dict(rows="" if answer.rows is None else str(answer.rows),
+                  filters=filter_text(state.filters), command=found.command)
+    restart = change(state, "clear")
+    no_link = False
+
+    def link_command(target: Choice, mode: str = "choose") -> str:
+        nonlocal no_link
+        command = choice_command(target, mode, link=True)
+        if not command:
+            no_link = True
+        return command
+
+    def link(label: str, target: Choice, mode: str = "choose") -> str:
+        return choice_link(label, link_command(target, mode))
+
+    describe = link("describe", restart, "describe")
+    if answer.note and answer.rows is None:
+        lines = ["Data360 does not say which codes hold data here. Try " + describe + "."]
+        return dict(result, message_lines="1"), lines
+
+    lines = []
+    next_command = ""
+    instruction = ""
+    if focus:
+        official = names[focus]
         label = next(d.name or d.id for d in dims if d.id == focus)
         action = "add" if state.add else "pick"
         opened = replace(change(state, "open", focus), add=state.add)
@@ -1087,12 +1258,11 @@ def choose(client: Any, request: dict[str, str]) -> tuple[dict[str, str], list[s
             if not shown:
                 instruction = "Click Back to all choices above"
             lines.append(("No matches. " if not shown else "") + link("Back to all choices", opened))
-        codes = sorted(shown, key=lambda c: (c != "_T", official.get(c, "").casefold(), c))
+        codes = ordered_codes(shown, official)
         for code in codes[:300]:
-            if code not in official:
-                item = screen(code) + "  (outside the official list)"
-            elif not safe(code):
-                item = screen(code) + "  (unsafe for a link)"
+            reason = code_reason(official, code)
+            if reason:
+                item = screen(code) + f"  ({reason})"
             else:
                 target = change(state, action, focus, code)
                 if not choice_command(target):
@@ -1110,7 +1280,7 @@ def choose(client: Any, request: dict[str, str]) -> tuple[dict[str, str], list[s
             if options:
                 next_command = choice_command(change(state, action, focus, "<code>"))
 
-    lines.extend(["{hline}", screen(schema.name or flow)])
+    lines.extend(["{hline}", screen(dataset)])
     for dim in dims:
         name = dim.id
         label = screen(dim.name or name)
@@ -1163,7 +1333,7 @@ def choose(client: Any, request: dict[str, str]) -> tuple[dict[str, str], list[s
     else:
         noun = "row" if answer.rows == 1 else "rows"
         summary = f"This selection has {answer.rows:,} {noun}."
-        if 0 < answer.rows <= 200000:
+        if found.can_download:
             command = link_command(download, "get")
             if command:
                 summary += "  " + choice_link("Download", command)
@@ -1206,6 +1376,8 @@ def listing(mode: str, request: dict[str, str], path: Path) -> tuple[dict[str, s
         finally:
             client.close()
     except PyXcoreError as error:
+        if mode == "choose" and not flow:
+            mode = "datasets"
         raise download_failure(error, agency=agency, dataflow=flow, mode=mode) from error
     write_table(path, columns)
     result = {"table_rows": str(len(columns[0].cells)), "table_columns": str(len(columns)),
@@ -1235,9 +1407,18 @@ def read_request(mode: str, path: Path) -> dict[str, str]:
     request = dict(zip(names, parts[1::2], strict=True))
     if mode == "describe" and request["all"] not in ("", "1"):
         raise ValueError("Invalid all flag")
-    if mode == "choose" and (request["view"] != "screen" or request["action"] or request["code"]
-                             or request["add"] not in ("", "1")):
-        raise ValueError("Invalid choose request")
+    if mode == "choose":
+        action, code = request["action"], request["code"]
+        if request["view"] == "dialog":
+            if (action not in ("", "pick", "add", "keep") or
+                    bool(code) != (action in ("pick", "add")) or
+                    (action and not request["column"]) or
+                    any(request[k] for k in ("add", "letter", "search")) or
+                    (not request["dataflow"] and any(request[k] for k in
+                     ("filters", "keep", "start", "end", "column")))):
+                raise ValueError("Invalid dialog request")
+        elif request["view"] != "screen" or action or code or request["add"] not in ("", "1"):
+            raise ValueError("Invalid choose request")
     return request
 
 

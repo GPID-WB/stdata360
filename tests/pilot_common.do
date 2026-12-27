@@ -29,7 +29,7 @@ program define pilot_pass
 end
 
 // Prove that this session uses the installed package and nothing else:
-// the command, the help file and the Python handoff must all be found inside
+// the command, help file, dialog and Python handoff must all be found inside
 // the throwaway install folder. This also catches a same-named file in one of
 // the user's personal folders that sits earlier on the search path.
 program define pilot_assert_installed
@@ -41,7 +41,8 @@ program define pilot_assert_installed
     local label_ado command
     local label_sthlp help
     local label_py handoff
-    foreach file in stdata360.ado stdata360.sthlp stdata360_handoff.py {
+    local label_dlg dialog
+    foreach file in stdata360.ado stdata360.sthlp stdata360_handoff.py stdata360.dlg {
         local kind = substr("`file'", strrpos("`file'", ".") + 1, .)
         capture findfile `file'
         if _rc pilot_fail `label_`kind''_not_installed

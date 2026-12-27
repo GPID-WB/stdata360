@@ -33,6 +33,9 @@ program define stdata360, rclass
     else if `"`macval(subcommand)'"' == "choose" {
         stdata360_listing choose `macval(rest)'
     }
+    else if `"`macval(subcommand)'"' == "dialog_fill" {
+        stdata360_listing dialog `macval(rest)'
+    }
     else if `"`macval(subcommand)'"' == "get" {
         stdata360_get `macval(rest)'
     }
@@ -916,7 +919,21 @@ program define stdata360_listing, rclass
     version 16
     gettoken mode 0 : 0, parse(" ,")
     local table `mode'
-    if "`mode'" == "datasets" {
+    if "`mode'" == "dialog" {
+        capture local size = `.stdata360_dlg.column_t.arrnels'
+        if _rc == 1 exit 1
+        if _rc {
+            display as error "Open the dialog with {cmd:db stdata360} first."
+            exit 198
+        }
+        capture noisily syntax , agency(string) [dataflow(string) filters(string) ///
+            start(string) end(string) column(string) keep(string) action(string) code(string)]
+        local rc = _rc
+        local mode choose
+        local view dialog
+        local options agency dataflow filters start end column keep add letter search view action code
+    }
+    else if "`mode'" == "datasets" {
         capture noisily syntax [, agency(string) frame(string)]
         local rc = _rc
         local options agency
@@ -949,6 +966,7 @@ program define stdata360_listing, rclass
     }
     if "`mode'" != "datasets" {
         foreach option in agency dataflow {
+            if "`view'" == "dialog" & "`option'" == "dataflow" continue
             local length : length local `option'
             if !`length' {
                 display as error "stdata360: `mode' needs `option'()."
@@ -1006,6 +1024,19 @@ program define stdata360_listing, rclass
         mata: st_local("`field'", st_global("r(`field')"))
     }
 
+    if "`view'" == "dialog" {
+        foreach key in agency dataflow start end rows filters command {
+            tempname expected
+            mata: st_strscalar("`expected'", st_local("`key'"))
+            local checks `checks' `expected'
+        }
+        capture stdata360_dialog_read "`message'" `message_lines' `checks'
+        if _rc == 1 exit 1
+        if _rc stdata360_program_failed "`log'"
+        nobreak return add
+        exit
+    }
+
     // A cut-off message must not leave a frame or show part of a command.
     capture {
         file open `fh' using "`message'", read text
@@ -1046,6 +1077,116 @@ program define stdata360_listing, rclass
             return local column : copy local column
         }
         return scalar N = `table_rows'
+    }
+end
+
+// The controls see only safe values. Names travel as text, never as commands.
+program define stdata360_dialog_read, rclass
+    version 16
+    args path count expected_agency expected_dataflow expected_start expected_end expected_rows expected_filters expected_command
+    tempname fh raw
+    file open `fh' using "`path'", read text
+    local keys agency dataflow filters keep column start end rows command allowed notice
+    local low 1
+    local high 0
+    local bytes 0
+    local n_dataset 0
+    local n_column 0
+    local n_code 0
+    forvalues i = 1/`count' {
+        file read `fh' line
+        if r(eof) exit 198
+        mata: st_local("valid", strofreal(!ustrinvalidcnt(st_local("line"))))
+        if !`valid' exit 198
+        local bytes = `bytes' + `: length local line' + 1
+        if `i' == `count' {
+            mata: st_local("valid", strofreal(st_local("line")=="end"+char(9)+strtrim(strofreal(`high'*65536+`low',"%12.0f"))))
+            if !`valid' exit 198
+            continue
+        }
+        // Adler-32 counts every byte, including tabs and line endings.
+        mata: st_local("high", strofreal(mod(`high'+sum(`low':+runningsum(ascii(st_local("line")+char(10)))),65521)))
+        mata: st_local("low", strofreal(mod(`low'+sum(ascii(st_local("line")+char(10))),65521)))
+        local key : word `i' of `keys'
+        if "`key'" != "" {
+            mata: st_local("valid", strofreal(strpos(st_local("line"),"`key'"+char(9))==1))
+            if !`valid' exit 198
+            mata: st_local("d_`key'", substr(st_local("line"),strlen("`key'")+2,.))
+            continue
+        }
+        foreach part in kind status value {
+            mata: st_local("tab", strofreal(strpos(st_local("line"),char(9))))
+            if !`tab' exit 198
+            mata: st_local("`part'", substr(st_local("line"),1,`tab'-1))
+            mata: st_local("line", substr(st_local("line"),`tab'+1,.))
+        }
+        mata: st_local("valid", strofreal(any(st_local("kind"):==("dataset","column","code")) & st_local("value")!=""))
+        if !`valid' exit 198
+        if "`kind'" == "column" {
+            mata: st_local("valid", strofreal(any(st_local("status"):==("open","kept","only","chosen","fixed"))))
+            if `n_code' exit 198
+        }
+        else {
+            mata: st_local("valid", strofreal(any(st_local("status"):==("0","1"))))
+        }
+        if !`valid' exit 198
+        // The visible label still shows the reason. Never send this ID back.
+        if inlist("`status'", "fixed", "0") local value ?
+        else {
+            mata: st_local("valid", strofreal(regexm(st_local("value"),"^[A-Za-z0-9_.-]+$") & strlen(st_local("value"))<=5000))
+            if !`valid' exit 198
+        }
+        local ++n_`kind'
+        local j = `n_`kind''
+        local `kind'_v`j' : copy local value
+        mata: st_local("line", subinstr(subinstr(subinstr(subinstr(st_local("line"),"%09",char(9)),"%0A",char(10)),"%0D",char(13)),"%25","%"))
+        if !inrange(`: length local line',1,2000) exit 198
+        local `kind'_t`j' : copy local line
+    }
+    file read `fh' extra
+    if !r(eof) exit 198
+    file close `fh'
+    if strlen(fileread("`path'")) != `bytes' exit 198
+    if `count' <= `: word count `keys'' exit 198
+    foreach key in rows filters command agency dataflow start end {
+        mata: st_local("valid", strofreal(st_local("d_`key'")==st_strscalar("`expected_`key''")))
+        if !`valid' exit 198
+    }
+    foreach key in agency dataflow column start end {
+        mata: st_local("valid", strofreal(regexm(st_local("d_`key'"),"^[A-Za-z0-9_.-]*$")))
+        if !`valid' exit 198
+    }
+    mata: st_local("valid", strofreal(regexm(st_local("d_filters"),"^[A-Za-z0-9_.= -]*$") & regexm(st_local("d_keep"),"^[A-Za-z0-9_. -]*$") & regexm(st_local("d_allowed"),"^[01]$")))
+    if !`valid' exit 198
+    mata: st_local("valid", strofreal(st_local("d_command")=="" | regexm(st_local("d_command"),"^stdata360 get, agency[(][A-Za-z0-9_.-]+[)] dataflow[(][A-Za-z0-9_.-]+[)] [A-Za-z0-9_.=*() -]+$")))
+    if !`valid' exit 198
+    if "`d_dataflow'" == "" {
+        if !`n_dataset' | `n_column' | `n_code' exit 198
+        local lists dataset column code
+    }
+    else {
+        if `n_dataset' exit 198
+        local lists column code
+    }
+
+    // Break can interrupt the request and all checks, but never half a list.
+    nobreak {
+        foreach kind of local lists {
+            .stdata360_dlg.`kind'_t.Arrdropall
+            .stdata360_dlg.`kind'_v.Arrdropall
+            // Stata can select the first row before the user clicks.
+            .stdata360_dlg.`kind'_t[1] = "Choose a `kind'"
+            .stdata360_dlg.`kind'_v[1] = "!"
+            forvalues j = 1/`n_`kind'' {
+                local pos = `j' + 1
+                mata: st_strscalar("`raw'", st_local("`kind'_t`j'"))
+                .stdata360_dlg.`kind'_t[`pos'] = (scalar(`raw'))
+                .stdata360_dlg.`kind'_v[`pos'] = "``kind'_v`j''"
+            }
+        }
+        foreach key of local keys {
+            return local `key' : copy local d_`key'
+        }
     }
 end
 

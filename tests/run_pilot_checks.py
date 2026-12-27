@@ -22,9 +22,11 @@ Example:
         --stata <stata program> --python <tested python> \
         --run-dir <new empty folder outside the repository>
 
-Cases: install, check, guidance, list-offline, get-offline, get-preserve, regression, setup-offline,
+Cases: install, check, guidance, list-offline, dialog-offline, get-offline, get-preserve, regression, setup-offline,
 sessions and hosted run offline; list-live, get-live and setup-live need --live (setup-live downloads
 uv's Python and py-xcore, about 270 MB, into the run folder).
+
+Request dialog-window explicitly to test in a separate Mac window.
 
 To add a case, write a function that takes a ``Context`` and returns a list of
 ``Outcome`` and register it with ``@case("<name>")``. Cases that start Stata
@@ -210,6 +212,45 @@ def run_stata(ctx: Context, folder: Path, do_name: str, *, empty_path: bool = Fa
     return log.read_text(encoding="utf-8", errors="replace")
 
 
+def run_window(ctx: Context, folder: Path, home: Path) -> str:
+    """Use a new background window. Only our unique do-file identifies it."""
+    import signal
+
+    app = Path(ctx.stata).parents[2]
+    launch = folder / f"window_{ctx.token}.do"
+    launch.write_text(f'version 16\ncd {stata_quote(str(folder))}\n'
+                      'log using session.log, text replace\ncapture noisily do session.do\n'
+                      'display "Window result " _rc\nlog close\nexit, clear STATA\n')
+    def processes():
+        lines = subprocess.check_output(["ps", "-axo", "pid=,command="], text=True).splitlines()
+        return {int(pid): cmd for pid, cmd in (line.split(None, 1) for line in lines)
+                if cmd.startswith(str(app / "Contents/MacOS/StataMP"))}
+
+    before = processes()
+    say(f"Stata windows before: {sorted(before)}")
+    command = ["open", "-g", "-n", "-W", "-a", str(app), "--env", f"STDATA360_HOME={home}",
+               "--env", "PYTHONDONTWRITEBYTECODE=1", "--args", "do", str(launch)]
+    try:
+        subprocess.run(command, cwd=folder, stdin=subprocess.DEVNULL, timeout=75, check=True)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        say(f"Window did not finish normally: {error}")
+    finally:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            own = [pid for pid, cmd in processes().items()
+                   if pid not in before and cmd.endswith(f" do {launch}")]
+            if not own:
+                break
+            for pid in own:
+                try:
+                    os.kill(pid, sig)
+                except ProcessLookupError:
+                    pass
+            time.sleep(1)
+        say(f"Stata windows after: {sorted(processes())}")
+    log = folder / "session.log"
+    return log.read_text(errors="replace") if log.exists() else "No window log."
+
+
 def run_terminal(ctx: Context, folder: Path, home: Path, scenario: str) -> str:
     """Interrupt a foreground request, then retry in the same terminal."""
     import pty
@@ -247,7 +288,9 @@ def run_terminal(ctx: Context, folder: Path, home: Path, scenario: str) -> str:
         wait_until(lambda: output.endswith(b". "))
         os.write(fd, b"quietly do session.do\n")
         wait_until(lambda: (folder / "next.txt").is_file() and output.endswith(b". "))
-        if scenario == "list_interrupt":
+        if scenario == "dialog_interrupt":
+            os.write(fd, b"capture noisily stdata360 dialog_fill, agency(A) dataflow(F)\n")
+        elif scenario == "list_interrupt":
             os.write(fd, b"capture noisily stdata360 describe, agency(A) dataflow(F) frame(interrupted)\n")
         else:
             os.write(fd, b"capture noisily stdata360 get, agency(WB.DEC) dataflow(DF_WDI_POPULATION) "
@@ -399,11 +442,19 @@ def check_calls(folder: Path) -> str:
         scenario = call["scenario"]
         if call["network"] or call["real"]:
             return f"Unexpected call: {call}"
-        if scenario in ("interrupt", "describe:interrupt"):
+        if scenario in ("interrupt", "describe:interrupt", "dialog:interrupt"):
             if not call.get("interrupted"):
                 return "The stand-in did not receive the interrupt"
         elif not call.get("complete") and scenario not in ("value_error", "key_error"):
             return f"Child failed: {call}"
+        if scenario.startswith("dialog:"):
+            count = int(scenario != "dialog:untested")
+            if scenario == "dialog:interrupt":
+                continue
+            if (call["mode"] not in ("choose", "get") or len(call["factory"]) != count
+                    or call["closed"] != count):
+                return f"Unexpected dialog request: {call}"
+            continue
         if scenario.startswith(("datasets:", "describe:")):
             problem = check_listing_call(call)
             if problem:
@@ -535,8 +586,10 @@ def run_session(ctx: Context, case_name: str, session: Session) -> Outcome:
         say(f"[{name}] FAILURE: {error}")
         return Outcome(name, False, str(error))
     started = time.monotonic()
-    if session.scenario in ("interrupt", "list_interrupt"):
+    if session.scenario in ("interrupt", "list_interrupt", "dialog_interrupt"):
         log = run_terminal(ctx, folder, home, session.scenario)
+    elif case_name == "dialog-window":
+        log = run_window(ctx, folder, home)
     elif case_name == "hosted":
         log = run_hosted(ctx, folder, home)
     else:
@@ -781,6 +834,31 @@ def guidance_case(ctx: Context) -> list[Outcome]:
         Session("handoff-mismatch", "pilot_guidance.do", "handoff_mismatch", private="child",
                 values={"old": str(old)}),
         Session("handoff-missing", "pilot_guidance.do", "handoff_missing", private="child"),
+    ])
+
+
+@case("dialog-offline")
+def dialog_offline_case(ctx: Context) -> list[Outcome]:
+    """Fill the same arrays without a window. Never contact the service."""
+    return run_sessions(ctx, "dialog-offline", [
+        Session("arrays", "pilot_dialog.do", "arrays", private="child"),
+        Session("break", "pilot_dialog.do", "dialog_interrupt", private="child"),
+        Session("no-python", "pilot_dialog.do", "no_python", python="none"),
+        *([Session("unsupported", "pilot_dialog.do", "unsupported", python="unsupported")]
+          if ctx.unsupported_python else []),
+        *([Session("missing", "pilot_dialog.do", "missing", python="bare")] if ctx.bare_python else []),
+    ])
+
+
+@case("dialog-window")
+def dialog_window_case(ctx: Context) -> list[Outcome]:
+    """This case requires an explicit request and a Mac desktop."""
+    if (sys.platform != "darwin" or not Path(ctx.stata).with_name("StataMP").is_file()
+            or Path("/dev/console").stat().st_uid != os.getuid()):
+        say("[dialog-window] skipped: no Stata window available.")
+        return []
+    return run_sessions(ctx, "dialog-window", [
+        Session("window", "pilot_dialog_window.do", "window", private="child"),
     ])
 
 
@@ -1135,6 +1213,9 @@ def main(arguments: list[str] | None = None) -> int:
         token=secrets.token_hex(8),
     )
     requested = list(CASES) if "all" in options.case else list(dict.fromkeys(options.case))
+
+    if "dialog-window" not in options.case and "dialog-window" in requested:
+        requested.remove("dialog-window")
 
     before = record_environment(ctx, "environment-before")
     files_before = real_install_files(before)

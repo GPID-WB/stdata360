@@ -288,17 +288,40 @@ class PackageFileTests(unittest.TestCase):
         self.assertNotRegex(command, r"stdata360_(check|get|setup) `rest'")
         # Compare with macval() and report the raw word through Mata.
         self.assertNotIn("`subcommand'", command)
-        self.assertEqual(command.count("`macval(subcommand)'"), 7)
+        self.assertEqual(command.count("`macval(subcommand)'"), 8)
         for mode in ("datasets", "describe", "choose"):
             self.assertIn(f"stdata360_listing {mode} `macval(rest)'", command)
         self.assertIn('st_local("subcommand")', command)
 
-    def test_manifest_installs_the_three_package_files(self) -> None:
+    def test_manifest_installs_the_four_package_files(self) -> None:
         manifest = (PACKAGE_ROOT / "stdata360.pkg").read_text(encoding="utf-8")
         installed = re.findall(r"^f (\S+)$", manifest, re.MULTILINE)
-        self.assertEqual(installed, ["stdata360.ado", "stdata360.sthlp", "stdata360_handoff.py"])
+        self.assertEqual(installed, ["stdata360.ado", "stdata360.sthlp", "stdata360_handoff.py",
+                                     "stdata360.dlg"])
         # net install skips .sh files, so the setup script is never listed (plan F8).
         self.assertNotIn("stdata360_setup.sh", manifest)
+
+    def test_dialog_controls_call_the_checked_programs(self):
+        # A window test calls the programs. Also check what a mouse click starts.
+        form = (PACKAGE_ROOT / "stdata360.dlg").read_text()
+        self.assertIn("VERSION 16.0", form)
+        self.assertIn("SYNCHRONOUS_ONLY", form)
+        self.assertIn('HELP help1, view("help stdata360")', form)
+        self.assertIn("COPY copy1, uaction(command)", form)
+        self.assertIn("CANCEL cancel1", form)
+        for label, program in (("Choose", "pick"), ("Add", "add_code"), ("Keep all", "keep_all"),
+                               ("List datasets", "datasets"), ("Start again", "restart"),
+                               ("Download", "download")):
+            self.assertIn(f'label("{label}") onpush(program {program})', form)
+        for control in ("EDIT", "LISTBOX", "COMBOBOX"):
+            for line in form.splitlines():
+                if line.strip().startswith(control + " "):
+                    self.assertIn("nomemory", line)
+        self.assertIn("onchange(program reset_agency)", form)
+        self.assertIn("onselchange(program new_flow)", form)
+        self.assertIn("onselchange(program open_column)", form)
+        self.assertNotIn("dialog_fill", COMMAND_FILE.read_text().split("display as error", 1)[1]
+                         .splitlines()[0])
 
     def test_version_is_0_7_0_in_all_four_places(self) -> None:
         self.assertEqual(handoff.HANDOFF_VERSION, "0.7.0")
@@ -1790,8 +1813,144 @@ class ChooseTests(unittest.TestCase):
         self.assertIn("{space 1} {stata", row)
         self.assertTrue(row.endswith("{p_end}"))
 
+    def dialog(self, failure="", **options):
+        import zlib
+
+        self.client.reset_mock()
+        self.factory.reset_mock()
+        write_request(self.req, self.fields(view="dialog", **options))
+        handoff.main(["choose", *map(str, (self.req, self.res, self.msg, self.data))])
+        self.factory.assert_called_once_with("https://x.invalid")
+        self.client.close.assert_called_once_with()
+        self.client.get_data.assert_not_called()
+        self.assertFalse(self.data.exists())
+        result = read_result(self.res)
+        self.assertEqual(result["failure"], failure)
+        if failure:
+            return self.msg.read_text()
+        lines = self.msg.read_text().split("\n")
+        self.assertEqual(lines.pop(), "")
+        self.assertEqual(int(result["message_lines"]), len(lines))
+        end = lines.pop()
+        self.assertEqual(end, f"end\t{zlib.adler32((''.join(s + chr(10) for s in lines)).encode())}")
+        state = dict(line.split("\t") for line in lines[:11])
+        for key in ("rows", "filters", "command"):
+            self.assertEqual(result[key], state[key])
+        self.records = [line.split("\t") for line in lines[11:]]
+        self.assertTrue(all(len(row) == 4 for row in self.records))
+        return state
+
+    def test_dialog_picks_adds_keeps_and_reopens(self):
+        for old, action, code, expected, keep in [
+            ("", "pick", "01", "AREA=01", ""), ("AREA=01", "add", "03", "AREA=01 03", ""),
+            ("AREA=01", "pick", "03", "AREA=03", ""), ("AREA=01", "keep", "", "", "AREA"),
+        ]:
+            dates = dict(start="2015", end="2020")
+            state = self.dialog(column="AREA", filters=old, action=action, code=code, **dates)
+            self.assertEqual((state["column"], state["filters"], state["keep"]), ("", expected, keep))
+            self.assertEqual((state["start"], state["end"]), ("2015", "2020"))
+            self.assertEqual([r[1] for r in self.records],
+                             ["kept" if keep else "chosen", "only", "fixed", "fixed"])
+            self.show(filters=expected, keep=keep, **dates)
+            self.assertEqual(state["command"], self.result["command"])
+            self.assertEqual(state["rows"], self.result["rows"])
+        state = self.dialog(column="AREA", keep="AREA FREQ")
+        self.assertEqual((state["keep"], state["column"]), ("FREQ", "AREA"))
+        self.assertIn("key(*)", state["command"])
+
+    def test_dialog_active_codes_and_other_choices(self):
+        self.client.get_availability.side_effect = [
+            self.answer([self.key("AREA", "01"), self.key("FREQ", "Y")], count=3), self.answer()]
+        state = self.dialog(column="AREA", filters="AREA=01 02 STATUS=A", start="2000")
+        self.assertEqual(state["rows"], "3")
+        self.assertIn("02 (no data)", self.records[0][3])
+        self.assertEqual([r[2] for r in self.records if r[0] == "code"], ["03", "01"])
+        self.client.get_availability.assert_called_with(
+            "A", "F", filters={"STATUS": ["A"]}, start_period="2000", end_period=None)
+        self.client.get_availability.side_effect = [self.answer([], count=0), self.answer()]
+        state = self.dialog(column="AREA", filters="AREA=01")
+        self.assertEqual((state["column"], state["rows"]), ("AREA", "0"))
+        self.assertEqual(self.records[-1][0], "code")
+
+    def test_dialog_unsuitable_codes_and_long_lists(self):
+        entries = {"_T": "Total", "BAD$": "Unsafe", **{f"C{i}": str(i) for i in range(302)}}
+        self.areas(entries, [*entries, "OTHER"])
+        state = self.dialog()
+        self.assertEqual((state["column"], state["filters"]), ("AREA", ""))
+        codes = [row for row in self.records if row[0] == "code"]
+        self.assertEqual((len(codes), codes[0][2]), (305, "_T"))
+        self.assertEqual({r[2] for r in codes if r[1] == "0"}, {"BAD$", "OTHER"})
+        self.assertNotIn("BAD$", state["command"])
+        for code in ("OTHER", "BAD$"):
+            self.dialog("request_refused", action="pick", column="AREA", code=code)
+            self.client.get_availability.assert_not_called()
+
+    def test_dialog_invalid_add_and_size_limit(self):
+        for old in ("", "AREA=01"):
+            self.dialog("request_refused", column="AREA", action="add", code="01", filters=old)
+            self.client.get_availability.assert_not_called()
+        long = "X" * 4995
+        self.areas({long: "Long", "B": "Other"})
+        self.dialog("request_refused", column="AREA", action="add", code=long, filters="AREA=B")
+        self.client.get_availability.assert_not_called()
+
+    def test_dialog_limits_and_unknown(self):
+        from py_xcore import ServiceError
+
+        for count, allowed, words in ((None, "0", "not known"), (0, "0", "0 rows"),
+                                      (200000, "1", "200,000 rows"), (200001, "0", "one more")):
+            self.client.get_availability.return_value = self.answer([] if count == 0 else None, count)
+            state = self.dialog()
+            self.assertEqual(state["allowed"], allowed)
+            self.assertIn(words, state["notice"])
+            self.assertTrue(state["command"])
+        self.client.get_availability.side_effect = ServiceError(
+            "unknown", url="https://x.invalid/availability/F", status_code=404)
+        state = self.dialog()
+        self.assertEqual((state["rows"], state["command"], state["allowed"]), ("", "", "0"))
+        self.assertIn("describe", state["notice"])
+        self.assertEqual(self.records, [])
+
+    def test_dialog_only_lists_the_latest_version_of_each_dataset(self):
+        from pysdmx.model import Dataflow
+
+        self.client.get_dataflows.return_value = [
+            Dataflow(id="F", agency="A", version="1.10", name="New"),
+            Dataflow(id="G", agency="A", version="1.0", name="Other"),
+            Dataflow(id="F", agency="A", version="1.9", name="Old")]
+        self.dialog(dataflow="")
+        self.assertEqual([row[3] for row in self.records], ["F  New (1.10)", "G  Other (1.0)"])
+        self.assertEqual(len(handoff.dataset_rows(self.client, "A")), 3)
+
+    def test_dialog_datasets_and_literal_text(self):
+        from pysdmx.model import Dataflow
+
+        label = self.special + " %09\\n\r日本語"
+        self.client.get_dataflows.return_value = [Dataflow(id="F", agency="A", name=label)]
+        self.dialog(dataflow="")
+        self.client.get_dataflows.assert_called_once_with("A")
+        self.client.get_schema.assert_not_called()
+        self.assertEqual(self.records[0][:3], ["dataset", "1", "F"])
+        self.assertIn("F  $3.00", self.records[0][3])
+        self.assertIn("{txt}%09line%0Aend %2509\\n%0D日本語", self.records[0][3])
+        for size in (1998, 1999):
+            text = "a" * size + "é"
+            record = handoff.dialog_record("code", "1", "A", text)
+            self.assertEqual(record.split("\t")[-1], text if size == 1998 else text[:-1])
+        self.dialog("request_refused", dataflow="", agency="*")
+        self.client.get_dataflows.assert_not_called()
+
+    def test_dialog_protocol(self):
+        for options in (dict(code="A"), dict(action="add"), dict(action="pick", code="X"),
+                        dict(action="keep", column="AREA", code="X"), dict(action="unknown"),
+                        dict(add="1"), dict(letter="B"), dict(search="area"),
+                        dict(dataflow="", keep="AREA")):
+            write_request(self.req, self.fields(view="dialog", **options))
+            with self.assertRaises(ValueError):
+                handoff.read_request("choose", self.req)
+
     def test_protocol(self):
-        for name, value in (("add", "0"), ("view", "dialog"), ("view", ""), ("action", "pick"),
+        for name, value in (("add", "0"), ("view", ""), ("action", "pick"),
                             ("code", "X"), ("extra", "x"), ("view", "other"), ("add", "yes")):
             with self.subTest(name=name, value=value), self.assertRaises(ValueError):
                 self.show(**{name: value})

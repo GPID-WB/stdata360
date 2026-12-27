@@ -99,11 +99,11 @@ def run(script, argv):
         sys.modules[spec.name] = handoff
         spec.loader.exec_module(handoff)
         stub = pilot_stubs.StubLibrary()
-        if scenario.startswith(("datasets:", "describe:")):
+        if scenario.startswith(("datasets:", "describe:", "dialog:")):
             # Record the original options before the handoff reads or normalizes them.
             record["options"] = Path(argv[1]).read_bytes().decode().split("\0")[8:]
             scenario = scenario.split(":")[1]
-            stub.scenario = scenario
+            stub.scenario = "dialog" if scenario == "damaged" else scenario
             if scenario == "untested":
                 handoff.read_pyxcore_install = lambda: SOURCES["untested"]
         elif scenario in SOURCES:
@@ -128,6 +128,11 @@ def run(script, argv):
             assert len(lines) > 1
             message.write_bytes(b"".join(lines[:-1] if scenario == "short_message"
                                          else lines + [b"extra\n"]))
+        elif scenario == "corrupt":
+            message = Path(argv[3])
+            original = message.read_bytes()
+            assert b"$S_DATE" in original
+            message.write_bytes(original.replace(b"$S_DATE", b"$X_DATE"))
         elif scenario == "damaged":
             data.write_bytes(b"damaged Stata file")
         elif scenario in ("short_row", "short_column"):
